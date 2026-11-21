@@ -16,3 +16,4 @@ scikit-learn
 pdfplumber
 pillow
 pytesseract
+psycopg[binary]

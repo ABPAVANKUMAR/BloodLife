@@ -10,14 +10,39 @@ Base = declarative_base()
 engine = None
 SessionLocal = None
 
+
 if settings.DATABASE_URL:
+    database_url = settings.DATABASE_URL.strip()
+
+    # PostgreSQL / Neon support
+    if database_url.startswith("postgres://"):
+        database_url = database_url.replace(
+            "postgres://",
+            "postgresql+psycopg://",
+            1
+        )
+    elif database_url.startswith("postgresql://"):
+        database_url = database_url.replace(
+            "postgresql://",
+            "postgresql+psycopg://",
+            1
+        )
+
+    # MySQL support
+    elif database_url.startswith("mysql://"):
+        database_url = database_url.replace(
+            "mysql://",
+            "mysql+pymysql://",
+            1
+        )
+
     connect_args = {}
 
-    if settings.DATABASE_URL.startswith("sqlite"):
+    if database_url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
 
     engine = create_engine(
-        settings.DATABASE_URL,
+        database_url,
         connect_args=connect_args,
         pool_pre_ping=True
     )
@@ -32,7 +57,7 @@ if settings.DATABASE_URL:
 def get_db():
     if SessionLocal is None:
         raise RuntimeError(
-            "Database is not configured. Set DATABASE_URL in .env"
+            "Database is not configured. Set DATABASE_URL."
         )
 
     db = SessionLocal()
@@ -41,6 +66,7 @@ def get_db():
         yield db
     finally:
         db.close()
+
 
 def create_tables():
     if engine is None:
