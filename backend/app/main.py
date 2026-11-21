@@ -1,12 +1,14 @@
-from app.api.notifications import router as notifications_router
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.core.config import settings
+from app.db.database import create_tables
+
 from app.api.auth import router as auth_router
 from app.api.donors import router as donors_router
-
-from app.db.database import create_tables
 from app.api.blood_requests import router as requests_router
+from app.api.notifications import router as notifications_router
 
 
 app = FastAPI(
@@ -18,7 +20,10 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=[
+        "http://localhost:5173",
+        settings.FRONTEND_URL
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -30,6 +35,7 @@ app.include_router(auth_router)
 app.include_router(donors_router)
 app.include_router(requests_router)
 app.include_router(notifications_router)
+
 
 @app.on_event("startup")
 def startup_event():

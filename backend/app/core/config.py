@@ -9,6 +9,9 @@ class Settings(BaseSettings):
     # Database configuration
     DATABASE_URL: str | None = None
 
+    # Frontend configuration
+    FRONTEND_URL: str = "http://localhost:5173"
+
     # Security configuration
     SECRET_KEY: str = "change-this-secret-key-before-production"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30

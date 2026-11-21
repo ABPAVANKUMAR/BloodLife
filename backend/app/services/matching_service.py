@@ -6,9 +6,6 @@ from app.models.blood_request import BloodRequest
 from app.services.location_service import calculate_distance_km
 
 
-# Red blood cell (RBC) compatibility reference.
-# This is for coordination support, not clinical approval.
-
 RBC_COMPATIBILITY = {
     "A+": ["A+", "A-", "O+", "O-"],
     "A-": ["A-", "O-"],
@@ -28,17 +25,7 @@ def find_compatible_donors(
 ) -> list[dict]:
 
     if radius_km not in (5, 10, 25, 50):
-        raise ValueError(
-            "Radius must be 5, 10, 25 or 50 km"
-        )
-
-    if (
-        blood_request.latitude is None
-        or blood_request.longitude is None
-    ):
-        raise ValueError(
-            "Request must have both latitude and longitude"
-        )
+        raise ValueError("Radius must be 5, 10, 25 or 50 km")
 
     compatible_groups = RBC_COMPATIBILITY.get(
         blood_request.blood_group
@@ -47,17 +34,13 @@ def find_compatible_donors(
     if not compatible_groups:
         return []
 
-    # Find available donors who have consented
-    # to appear in donor discovery.
     donors = (
         db.query(DonorProfile)
         .filter(
             DonorProfile.city.ilike(blood_request.city),
             DonorProfile.blood_group.in_(compatible_groups),
             DonorProfile.is_available.is_(True),
-            DonorProfile.discovery_consent.is_(True),
-            DonorProfile.latitude.isnot(None),
-            DonorProfile.longitude.isnot(None)
+            DonorProfile.discovery_consent.is_(True)
         )
         .all()
     )
@@ -66,25 +49,40 @@ def find_compatible_donors(
 
     for donor in donors:
 
-        distance = calculate_distance_km(
-            blood_request.latitude,
-            blood_request.longitude,
-            donor.latitude,
-            donor.longitude
-        )
+        # Calculate distance only when both locations are available.
+        if (
+            blood_request.latitude is not None
+            and blood_request.longitude is not None
+            and donor.latitude is not None
+            and donor.longitude is not None
+        ):
+            distance = calculate_distance_km(
+                blood_request.latitude,
+                blood_request.longitude,
+                donor.latitude,
+                donor.longitude
+            )
 
-        if distance <= radius_km:
-            matches.append({
-                "donor_id": donor.id,
-                "blood_group": donor.blood_group,
-                "city": donor.city,
-                "locality": donor.locality,
-                "distance_km": distance
-            })
+            if distance > radius_km:
+                continue
 
-    # Nearest donors appear first
+        else:
+            # City-level match only. Distance is unknown.
+            distance = None
+
+        matches.append({
+            "donor_id": donor.id,
+            "blood_group": donor.blood_group,
+            "city": donor.city,
+            "locality": donor.locality,
+            "distance_km": distance
+        })
+
     matches.sort(
-        key=lambda donor: donor["distance_km"]
+        key=lambda donor: (
+            donor["distance_km"] is None,
+            donor["distance_km"] if donor["distance_km"] is not None else 0
+        )
     )
 
     return matches

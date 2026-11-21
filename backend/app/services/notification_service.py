@@ -43,14 +43,60 @@ def create_blood_match_notification(
         notification_type="blood_request_match",
         title="Emergency Blood Request",
         message=(
-            f"A nearby emergency blood request needs "
-            f"{blood_request.blood_group} blood. "
+            f"A blood request needs {blood_request.blood_group} blood. "
             f"Hospital: {blood_request.hospital_name}. "
-            f"Location: {blood_request.city}."
+            f"City: {blood_request.city}. "
+            "Please review the request and confirm your availability."
         ),
         is_read=False
     )
 
     db.add(notification)
+    return True
 
+
+def create_requester_match_notification(
+    db: Session,
+    blood_request: BloodRequest,
+    match_count: int
+) -> bool:
+
+    if match_count <= 0:
+        return False
+
+    requester = db.query(User).filter(
+        User.id == blood_request.requester_id,
+        User.is_active.is_(True)
+    ).first()
+
+    if requester is None:
+        return False
+
+    existing = db.query(Notification).filter(
+        Notification.request_id == blood_request.id,
+        Notification.recipient_user_id == requester.id,
+        Notification.notification_type == "donor_match_found"
+    ).first()
+
+    message = (
+        f"BloodLife found {match_count} compatible donor profile(s) "
+        f"for your {blood_request.blood_group} blood request "
+        f"at {blood_request.hospital_name}, {blood_request.city}. "
+        "Please wait for donor confirmation."
+    )
+
+    if existing:
+        existing.message = message
+        return False
+
+    notification = Notification(
+        recipient_user_id=requester.id,
+        request_id=blood_request.id,
+        notification_type="donor_match_found",
+        title="Compatible Donor Found",
+        message=message,
+        is_read=False
+    )
+
+    db.add(notification)
     return True

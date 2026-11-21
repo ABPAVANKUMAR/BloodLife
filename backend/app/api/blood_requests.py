@@ -27,11 +27,73 @@ from app.services.matching_service import (
     find_compatible_donors
 )
 
+from app.services.notification_service import (
+    create_blood_match_notification,
+    create_requester_match_notification
+)
+
 
 router = APIRouter(
     prefix="/api/requests",
     tags=["Emergency Blood Requests"]
 )
+
+
+# --------------------------------------------------
+# FIND DONORS AND CREATE NOTIFICATIONS
+# --------------------------------------------------
+
+def process_request_matches(
+    db: Session,
+    blood_request: BloodRequest,
+    radius_km: int = 10
+):
+    matches = find_compatible_donors(
+        db=db,
+        blood_request=blood_request,
+        radius_km=radius_km
+    )
+
+    for match in matches:
+        donor_id = match["donor_id"]
+        distance = match["distance_km"]
+
+        # Notify compatible donor.
+        create_blood_match_notification(
+            db=db,
+            donor_id=donor_id,
+            blood_request=blood_request
+        )
+
+        # Save a donor match only when distance is known.
+        if distance is not None:
+
+            existing_match = db.query(DonorMatch).filter(
+                DonorMatch.request_id == blood_request.id,
+                DonorMatch.donor_id == donor_id
+            ).first()
+
+            if existing_match:
+                existing_match.distance_km = distance
+
+            else:
+                db.add(
+                    DonorMatch(
+                        request_id=blood_request.id,
+                        donor_id=donor_id,
+                        distance_km=distance,
+                        status="pending"
+                    )
+                )
+
+    # Notify requester when compatible profiles are found.
+    create_requester_match_notification(
+        db=db,
+        blood_request=blood_request,
+        match_count=len(matches)
+    )
+
+    return matches
 
 
 # --------------------------------------------------
@@ -48,6 +110,7 @@ def create_blood_request(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+
     if current_user.role != "requester":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -70,8 +133,24 @@ def create_blood_request(
 
     try:
         db.add(new_request)
+        db.flush()
+        db.refresh(new_request)
+
+        # Automatically find donors and create notifications.
+        process_request_matches(
+            db=db,
+            blood_request=new_request
+        )
+
         db.commit()
         db.refresh(new_request)
+
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(error)
+        )
 
     except Exception:
         db.rollback()
@@ -92,6 +171,7 @@ def get_my_requests(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+
     requests = (
         db.query(BloodRequest)
         .filter(
@@ -122,6 +202,7 @@ def get_open_requests(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+
     query = db.query(BloodRequest).filter(
         BloodRequest.status == "open"
     )
@@ -165,6 +246,7 @@ def get_request_by_id(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+
     blood_request = db.query(BloodRequest).filter(
         BloodRequest.id == request_id
     ).first()
@@ -188,7 +270,7 @@ def get_request_by_id(
 
 
 # --------------------------------------------------
-# FIND AND SAVE COMPATIBLE NEARBY DONORS
+# FIND AND SAVE COMPATIBLE DONORS
 # --------------------------------------------------
 
 @router.get(
@@ -201,6 +283,7 @@ def get_request_matches(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+
     blood_request = db.query(BloodRequest).filter(
         BloodRequest.id == request_id
     ).first()
@@ -227,32 +310,11 @@ def get_request_matches(
         )
 
     try:
-        matches = find_compatible_donors(
+        matches = process_request_matches(
             db=db,
             blood_request=blood_request,
             radius_km=radius_km
         )
-
-        for match in matches:
-
-            existing_match = db.query(DonorMatch).filter(
-                DonorMatch.request_id == request_id,
-                DonorMatch.donor_id == match["donor_id"]
-            ).first()
-
-            if existing_match:
-                # Update distance but preserve donor response status.
-                existing_match.distance_km = match["distance_km"]
-
-            else:
-                new_match = DonorMatch(
-                    request_id=request_id,
-                    donor_id=match["donor_id"],
-                    distance_km=match["distance_km"],
-                    status="pending"
-                )
-
-                db.add(new_match)
 
         db.commit()
 
@@ -285,6 +347,7 @@ def update_request_status(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
+
     blood_request = db.query(BloodRequest).filter(
         BloodRequest.id == request_id
     ).first()
