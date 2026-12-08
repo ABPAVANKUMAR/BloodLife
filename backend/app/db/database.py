@@ -40,6 +40,12 @@ if settings.DATABASE_URL:
 
     if database_url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
+        if database_url.startswith("sqlite:///./"):
+            from pathlib import Path
+            rel_file = database_url.replace("sqlite:///./", "")
+            backend_dir = Path(__file__).resolve().parent.parent.parent
+            abs_db = (backend_dir / rel_file).resolve()
+            database_url = f"sqlite:///{abs_db.as_posix()}"
 
     engine = create_engine(
         database_url,

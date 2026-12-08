@@ -5,6 +5,7 @@ from sqlalchemy import (
     Column,
     Integer,
     String,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -63,7 +64,15 @@ class BloodRequest(Base):
 
     units_required = Column(Integer, nullable=False, default=1)
 
+    units_fulfilled = Column(Integer, nullable=False, default=0)
+
     hospital_name = Column(String(200), nullable=False)
+
+    patient_name = Column(String(120), nullable=True)
+
+    required_date = Column(Date, nullable=True)
+
+    contact_phone = Column(String(30), nullable=True)
 
     city = Column(String(100), nullable=False, index=True)
 

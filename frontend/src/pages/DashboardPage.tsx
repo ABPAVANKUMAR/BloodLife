@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -13,11 +12,28 @@ import {
   UserRound,
   Save,
   Phone,
+  Crosshair,
+  AlertTriangle,
+  Clock,
+  TrendingUp,
+  HelpCircle,
+  Settings,
+  Menu,
+  X,
+  FileCheck,
+  Mail,
+  CheckCircle2,
+  ThumbsDown,
+  Lock,
+  Building,
+  Calendar,
 } from 'lucide-react'
 
 import {
   getCurrentUser,
   logoutUser,
+  resendVerification,
+  devVerifyAccount,
   type User,
 } from '../services/auth'
 
@@ -27,7 +43,6 @@ import {
   updateDonorProfile,
   updateDonorAvailability,
   getMyRequests,
-  getUnreadCount,
   createBloodRequest,
   type DonorProfile,
   type DonorProfileInput,
@@ -37,17 +52,59 @@ import {
   type RequestUrgency,
 } from '../services/dashboard'
 
+import {
+  getDetailedNotifications,
+  getDonorDeferralStatus,
+  getMyParticipations,
+  acceptParticipation,
+  rejectParticipation,
+  type NotificationDetailed,
+  type DeferralStatus,
+  type DonationParticipation,
+} from '../services/lifecycle'
+
+import NearbyDonorMap from '../components/NearbyDonorMap'
+import NearbyBloodBanks from '../components/NearbyBloodBanks'
+import WBCDashboard from '../components/WBCDashboard'
+import DonationHistory from '../components/DonationHistory'
+import RequesterTracking from '../components/RequesterTracking'
+import NotificationModal from '../components/NotificationModal'
+import ReportDonationModal from '../components/ReportDonationModal'
+import OnboardingModal from '../components/OnboardingModal'
+import AnalyticsModal from '../components/AnalyticsModal'
+import AccountSettingsModal from '../components/AccountSettingsModal'
+import AdminVerificationQueue from '../components/AdminVerificationQueue'
+
 function DashboardPage() {
   const navigate = useNavigate()
 
   const [user, setUser] = useState<User | null>(null)
   const [donorProfile, setDonorProfile] = useState<DonorProfile | null>(null)
   const [requests, setRequests] = useState<BloodRequest[]>([])
+  const [notifications, setNotifications] = useState<NotificationDetailed[]>([])
   const [unreadCount, setUnreadCount] = useState(0)
+
+  // Lifecycle & UX states
+  const [deferralStatus, setDeferralStatus] = useState<DeferralStatus | null>(null)
+  const [myParticipations, setMyParticipations] = useState<DonationParticipation[]>([])
+  const [selectedPartForReport, setSelectedPartForReport] = useState<DonationParticipation | null>(null)
+
+  // Modals
+  const [isNotifModalOpen, setIsNotifModalOpen] = useState(false)
+  const [isReportModalOpen, setIsReportModalOpen] = useState(false)
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false)
+  const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false)
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+
+  // Email verification feedback
+  const [emailResending, setEmailResending] = useState(false)
+  const [emailResendMessage, setEmailResendMessage] = useState('')
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [requestSaving, setRequestSaving] = useState(false)
+  const [locCapturing, setLocCapturing] = useState(false)
 
   const [error, setError] = useState('')
   const [profileMessage, setProfileMessage] = useState('')
@@ -55,9 +112,12 @@ function DashboardPage() {
 
   const [form, setForm] = useState<DonorProfileInput>({
     blood_group: 'O+',
+    full_name: '',
     phone: '',
     city: '',
     locality: '',
+    latitude: null,
+    longitude: null,
     last_donation_date: null,
     discovery_consent: false,
   })
@@ -66,13 +126,48 @@ function DashboardPage() {
     blood_group: 'O+',
     units_required: 1,
     hospital_name: '',
+    patient_name: '',
+    required_date: '',
+    contact_phone: '',
     city: '',
     locality: '',
     urgency: 'normal',
     notes: '',
   })
 
+  // Donor Request Response Tabs & Action Feedback
+  const [donorTab, setDonorTab] = useState<'pending' | 'accepted' | 'rejected' | 'completed'>('pending')
+  const [donorActionLoadingId, setDonorActionLoadingId] = useState<number | null>(null)
+  const [donorResponseFeedback, setDonorResponseFeedback] = useState<{
+    type: 'success' | 'error'
+    text: string
+  } | null>(null)
+
   const isDonor = user?.role === 'donor'
+
+  // Discovery city
+  const discoveryCity = isDonor
+    ? donorProfile?.city || form.city || 'Bengaluru'
+    : requestForm.city || 'Bengaluru'
+
+  // Categorized Donor Participations
+  const pendingParticipations = myParticipations.filter((p) => p.status === 'PENDING')
+  const acceptedParticipations = myParticipations.filter((p) =>
+    [
+      'ACCEPTED',
+      'DONATION_REPORTED',
+      'REQUESTER_CONFIRMED',
+      'VERIFICATION_PENDING',
+      'CLARIFICATION_REQUIRED',
+      'ADMIN_APPROVED',
+    ].includes(p.status)
+  )
+  const rejectedParticipations = myParticipations.filter((p) =>
+    ['DECLINED', 'CANCELLED', 'REQUESTER_REJECTED', 'ADMIN_REJECTED'].includes(p.status)
+  )
+  const completedParticipations = myParticipations.filter((p) =>
+    ['COMPLETED', 'CERTIFICATE_ISSUED'].includes(p.status)
+  )
 
   const loadDashboard = async () => {
     setLoading(true)
@@ -82,45 +177,65 @@ function DashboardPage() {
       const currentUser = await getCurrentUser()
       setUser(currentUser)
 
-      const [requestResult, notificationResult] = await Promise.all([
+      const [requestResult, notifsResult] = await Promise.all([
         getMyRequests(),
-        getUnreadCount(),
+        getDetailedNotifications(),
       ])
 
       setRequests(requestResult)
-      setUnreadCount(notificationResult.unread_count)
+      setNotifications(notifsResult)
+      setUnreadCount(notifsResult.filter((n) => !n.is_read).length)
 
       if (currentUser.role === 'donor') {
         try {
-          const profile = await getDonorProfile()
+          const [profile, deferral, participations] = await Promise.all([
+            getDonorProfile(),
+            getDonorDeferralStatus(),
+            getMyParticipations(),
+          ])
+
           setDonorProfile(profile)
+          setDeferralStatus(deferral)
+          setMyParticipations(participations)
 
           setForm({
             blood_group: profile.blood_group,
+            full_name: profile.full_name || currentUser.full_name || '',
             phone: profile.phone || '',
             city: profile.city,
             locality: profile.locality || '',
+            latitude: profile.latitude,
+            longitude: profile.longitude,
             last_donation_date: profile.last_donation_date,
             discovery_consent: profile.discovery_consent,
           })
         } catch {
           setDonorProfile(null)
+          setForm((prev) => ({
+            ...prev,
+            full_name: currentUser.full_name || '',
+          }))
         }
       }
-    } catch (err) {
+
+      // Check onboarding tour
+      if (!localStorage.getItem('bloodlife_onboarded')) {
+        setIsOnboardingOpen(true)
+      }
+    } catch (err: unknown) {
       const message = err instanceof Error ? err.message : ''
 
       if (
         message.includes('401') ||
         message.toLowerCase().includes('unauthorized')
       ) {
-        logoutUser()
+        await logoutUser()
         navigate('/login')
         return
       }
 
       setError(
-        'Unable to load your dashboard. Please check that the backend is running.',
+        'Unable to load your dashboard. Please check that the backend is running.'
       )
     } finally {
       setLoading(false)
@@ -131,26 +246,124 @@ function DashboardPage() {
     void loadDashboard()
   }, [])
 
-  const handleLogout = () => {
-    logoutUser()
+  const handleLogout = async () => {
+    await logoutUser()
     navigate('/login')
+  }
+
+  const handleOpenReportModal = (partId: number) => {
+    const found = myParticipations.find((p) => p.id === partId)
+    if (found) {
+      setSelectedPartForReport(found)
+      setIsReportModalOpen(true)
+    } else {
+      void getMyParticipations().then((parts) => {
+        setMyParticipations(parts)
+        const p = parts.find((x) => x.id === partId)
+        if (p) {
+          setSelectedPartForReport(p)
+          setIsReportModalOpen(true)
+        }
+      })
+    }
+  }
+
+  const handleResendVerificationEmail = async () => {
+    setEmailResending(true)
+    setEmailResendMessage('')
+    try {
+      const res = await resendVerification()
+      setEmailResendMessage(res.message || 'Verification link sent to your email!')
+    } catch (err: unknown) {
+      const detail =
+        typeof err === 'object' && err !== null && 'response' in err
+          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined
+      setEmailResendMessage(
+        typeof detail === 'string'
+          ? detail
+          : 'Failed to send verification email. Please try again.'
+      )
+    } finally {
+      setEmailResending(false)
+    }
+  }
+
+  const handleDevVerify = async () => {
+    try {
+      await devVerifyAccount()
+      if (user) {
+        setUser({ ...user, is_verified: true })
+      }
+      setEmailResendMessage('Account verified successfully via development mode!')
+    } catch (err: unknown) {
+      const detail =
+        typeof err === 'object' && err !== null && 'response' in err
+          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined
+      setEmailResendMessage(typeof detail === 'string' ? detail : 'Dev verification failed.')
+    }
+  }
+
+  // CAPTURE GPS COORDINATES
+  const handleCaptureLocation = () => {
+    if (!navigator.geolocation) {
+      setProfileMessage('Geolocation is not supported by your browser.')
+      return
+    }
+
+    setLocCapturing(true)
+    setProfileMessage('')
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setForm((prev) => ({
+          ...prev,
+          latitude: Number(pos.coords.latitude.toFixed(6)),
+          longitude: Number(pos.coords.longitude.toFixed(6)),
+        }))
+        setLocCapturing(false)
+        setProfileMessage('GPS coordinates successfully captured.')
+      },
+      (geoError) => {
+        setLocCapturing(false)
+        if (geoError.code === geoError.PERMISSION_DENIED) {
+          setProfileMessage('Location permission denied. BloodLife will resolve coordinates using your city.')
+        } else {
+          setProfileMessage('Could not retrieve GPS coordinates. Your city will be used.')
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    )
   }
 
   // SAVE DONOR PROFILE
   const handleProfileSubmit = async (
-    event: React.FormEvent<HTMLFormElement>,
+    event: React.FormEvent<HTMLFormElement>
   ) => {
     event.preventDefault()
     setSaving(true)
     setProfileMessage('')
 
+    // Phone validation
+    const phoneClean = form.phone?.replace(/[\s-]/g, '') || ''
+    if (phoneClean && !/^\+?[0-9]{10,15}$/.test(phoneClean)) {
+      setProfileMessage('Please enter a valid mobile number (10 to 15 digits).')
+      setSaving(false)
+      return
+    }
+
     try {
       const profileData: DonorProfileInput = {
-        ...form,
+        blood_group: form.blood_group,
+        full_name: form.full_name?.trim() || null,
         phone: form.phone?.trim() || null,
         city: form.city.trim(),
         locality: form.locality?.trim() || null,
+        latitude: form.latitude ?? undefined,
+        longitude: form.longitude ?? undefined,
         last_donation_date: form.last_donation_date || null,
+        discovery_consent: form.discovery_consent,
       }
 
       const savedProfile = donorProfile
@@ -159,23 +372,33 @@ function DashboardPage() {
 
       setDonorProfile(savedProfile)
 
+      if (user && profileData.full_name) {
+        setUser({ ...user, full_name: profileData.full_name })
+      }
+
       setForm({
         blood_group: savedProfile.blood_group,
+        full_name: savedProfile.full_name || form.full_name || '',
         phone: savedProfile.phone || '',
         city: savedProfile.city,
         locality: savedProfile.locality || '',
+        latitude: savedProfile.latitude,
+        longitude: savedProfile.longitude,
         last_donation_date: savedProfile.last_donation_date,
         discovery_consent: savedProfile.discovery_consent,
       })
 
       setProfileMessage('Your donor profile has been saved successfully.')
-    } catch (err: any) {
-      const detail = err?.response?.data?.detail
+    } catch (err: unknown) {
+      const detail =
+        typeof err === 'object' && err !== null && 'response' in err
+          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined
 
       setProfileMessage(
         typeof detail === 'string'
           ? detail
-          : 'Unable to save your profile. Please check your details and try again.',
+          : 'Unable to save your profile. Please check your details and try again.'
       )
     } finally {
       setSaving(false)
@@ -188,11 +411,15 @@ function DashboardPage() {
 
     try {
       const updatedProfile = await updateDonorAvailability(
-        !donorProfile.is_available,
+        !donorProfile.is_available
       )
 
       setDonorProfile(updatedProfile)
-      setProfileMessage('Your availability has been updated.')
+      setProfileMessage(
+        updatedProfile.is_available
+          ? 'You are now marked as AVAILABLE to donate.'
+          : 'You are now marked as UNAVAILABLE.'
+      )
     } catch {
       setProfileMessage('Unable to update availability. Please try again.')
     }
@@ -200,16 +427,25 @@ function DashboardPage() {
 
   // SUBMIT REQUESTER BLOOD REQUEST
   const handleRequestSubmit = async (
-    event: React.FormEvent<HTMLFormElement>,
+    event: React.FormEvent<HTMLFormElement>
   ) => {
     event.preventDefault()
     setRequestSaving(true)
     setRequestMessage('')
 
+    if (requestForm.units_required < 1 || requestForm.units_required > 20) {
+      setRequestMessage('Units required must be between 1 and 20.')
+      setRequestSaving(false)
+      return
+    }
+
     try {
       const savedRequest = await createBloodRequest({
         ...requestForm,
         hospital_name: requestForm.hospital_name.trim(),
+        patient_name: requestForm.patient_name?.trim() || null,
+        required_date: requestForm.required_date || null,
+        contact_phone: requestForm.contact_phone?.trim() || null,
         city: requestForm.city.trim(),
         locality: requestForm.locality?.trim() || null,
         notes: requestForm.notes?.trim() || null,
@@ -221,6 +457,9 @@ function DashboardPage() {
         blood_group: 'O+',
         units_required: 1,
         hospital_name: '',
+        patient_name: '',
+        required_date: '',
+        contact_phone: '',
         city: '',
         locality: '',
         urgency: 'normal',
@@ -228,30 +467,84 @@ function DashboardPage() {
       })
 
       setRequestMessage(
-        `Blood request #${savedRequest.id} submitted successfully!`,
+        `Blood request #${savedRequest.id} broadcast successfully! Compatible nearby donors are being notified.`
       )
-    } catch (err: any) {
-      const detail = err?.response?.data?.detail
+    } catch (err: unknown) {
+      const detail =
+        typeof err === 'object' && err !== null && 'response' in err
+          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined
 
       setRequestMessage(
         typeof detail === 'string'
           ? detail
-          : 'Unable to submit your request. Please check your details and try again.',
+          : 'Unable to submit your request. Please check your details and try again.'
       )
     } finally {
       setRequestSaving(false)
     }
   }
 
-  // LOADING SCREEN
+  const handleDonorAcceptParticipation = async (partId: number) => {
+    setDonorActionLoadingId(partId)
+    setDonorResponseFeedback(null)
+    try {
+      await acceptParticipation(partId)
+      setDonorResponseFeedback({
+        type: 'success',
+        text: 'Request ACCEPTED! Requestor contact details have been unlocked in your Accepted Requests tab.',
+      })
+      setDonorTab('accepted')
+      await loadDashboard()
+    } catch (err: unknown) {
+      const detail =
+        typeof err === 'object' && err !== null && 'response' in err
+          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined
+      setDonorResponseFeedback({
+        type: 'error',
+        text: typeof detail === 'string' ? detail : 'Unable to accept this blood request.',
+      })
+    } finally {
+      setDonorActionLoadingId(null)
+    }
+  }
+
+  const handleDonorRejectParticipation = async (partId: number) => {
+    if (!window.confirm('Reject this blood request? It will be moved to your Rejected history and cannot be accepted later.')) {
+      return
+    }
+    setDonorActionLoadingId(partId)
+    setDonorResponseFeedback(null)
+    try {
+      await rejectParticipation(partId)
+      setDonorResponseFeedback({
+        type: 'success',
+        text: 'Request rejected. No contact details were shared.',
+      })
+      await loadDashboard()
+    } catch (err: unknown) {
+      const detail =
+        typeof err === 'object' && err !== null && 'response' in err
+          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined
+      setDonorResponseFeedback({
+        type: 'error',
+        text: typeof detail === 'string' ? detail : 'Unable to reject this blood request.',
+      })
+    } finally {
+      setDonorActionLoadingId(null)
+    }
+  }
+
+  // LOADING SCREEN (Requirement 4)
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50">
-        <div className="text-center">
-          <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-red-100 border-t-red-600" />
-
-          <p className="mt-4 text-sm font-medium text-slate-500">
-            Loading your BloodLife dashboard...
+        <div className="text-center space-y-3">
+          <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-red-100 border-t-red-600" />
+          <p className="text-xs font-semibold text-slate-500">
+            Loading your BloodLife workspace...
           </p>
         </div>
       </div>
@@ -262,446 +555,967 @@ function DashboardPage() {
   if (error || !user) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 px-5">
-        <div className="w-full max-w-md rounded-3xl border border-slate-100 bg-white p-8 text-center shadow-sm">
-          <Activity className="mx-auto text-red-600" size={36} />
+        <div className="w-full max-w-md rounded-3xl border border-slate-100 bg-white p-8 text-center shadow-lg">
+          <Activity className="mx-auto text-red-600" size={38} />
 
           <h1 className="mt-4 text-xl font-bold text-slate-900">
-            Dashboard unavailable
+            Dashboard Unavailable
           </h1>
 
-          <p className="mt-2 text-sm text-slate-500">
-            {error || 'We could not verify your account.'}
+          <p className="mt-2 text-xs leading-5 text-slate-500">
+            {error || 'We could not authenticate your account session.'}
           </p>
 
-          <button
-            onClick={() => void loadDashboard()}
-            className="mt-6 rounded-xl bg-red-600 px-5 py-3 font-semibold text-white"
-          >
-            Try again
-          </button>
+          <div className="mt-6 flex items-center justify-center gap-3">
+            <button
+              onClick={() => void loadDashboard()}
+              className="rounded-xl bg-red-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-red-700"
+            >
+              Try Again
+            </button>
 
-          <button
-            onClick={handleLogout}
-            className="ml-3 rounded-xl border border-slate-200 px-5 py-3 font-semibold text-slate-700"
-          >
-            Log out
-          </button>
+            <button
+              onClick={() => void handleLogout()}
+              className="rounded-xl border border-slate-200 px-5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Sign In Again
+            </button>
+          </div>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-slate-50">
-
-      {/* HEADER */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 lg:px-8">
-
+    <div className="min-h-screen bg-slate-50 text-slate-800">
+      {/* HEADER (Requirement 12 - Responsive Mobile Layout) */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
           <button
             onClick={() => navigate('/')}
-            className="flex items-center gap-3"
+            className="flex items-center gap-3 text-left"
           >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-600 text-white">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-600 text-white shadow-sm shadow-red-200">
               <Droplets size={23} />
             </div>
 
-            <div className="text-left">
-              <p className="text-xl font-extrabold text-slate-900">
+            <div>
+              <p className="text-xl font-extrabold text-slate-900 leading-tight">
                 Blood<span className="text-red-600">Life</span>
               </p>
-
-              <p className="text-xs text-slate-500">
-                Community blood network
+              <p className="text-[11px] text-slate-400">
+                Community Blood Network
               </p>
             </div>
           </button>
 
-          <div className="flex items-center gap-3">
+          {/* DESKTOP NAV ACTIONS */}
+          <div className="hidden md:flex items-center gap-2.5">
+            {user?.role === 'admin' && (
+              <a
+                href="#admin-verification-queue"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50 px-3 py-2 text-xs font-bold text-purple-700 hover:bg-purple-100 shadow-2xs"
+              >
+                <ShieldCheck size={15} className="text-purple-600" />
+                <span>Admin Queue</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsAnalyticsOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <TrendingUp size={15} className="text-red-600" />
+              <span>Platform Impact</span>
+            </button>
 
-            <div className="relative rounded-xl bg-slate-100 p-3 text-slate-600">
-              <Bell size={19} />
+            <button
+              type="button"
+              onClick={() => setIsOnboardingOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <HelpCircle size={15} className="text-slate-500" />
+              <span>Tour</span>
+            </button>
 
+            {/* NOTIFICATION BELL */}
+            <button
+              type="button"
+              onClick={() => setIsNotifModalOpen(true)}
+              className="relative rounded-xl bg-slate-100 p-2.5 text-slate-600 hover:bg-slate-200 transition"
+              title="Notifications"
+            >
+              <Bell size={18} />
               {unreadCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-xs font-bold text-white">
+                <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white shadow-xs">
                   {unreadCount}
                 </span>
               )}
-            </div>
-
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-red-50 hover:text-red-600"
-            >
-              <LogOut size={17} />
-              <span className="hidden sm:inline">Log out</span>
             </button>
 
+            {/* SETTINGS */}
+            <button
+              type="button"
+              onClick={() => setIsSettingsOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Settings size={15} />
+              <span>Account</span>
+            </button>
+
+            {/* LOG OUT */}
+            <button
+              onClick={() => void handleLogout()}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-red-50 hover:text-red-600"
+            >
+              <LogOut size={15} />
+              <span>Log out</span>
+            </button>
+          </div>
+
+          {/* MOBILE HAMBURGER BUTTON */}
+          <div className="flex items-center gap-2 md:hidden">
+            <button
+              type="button"
+              onClick={() => setIsNotifModalOpen(true)}
+              className="relative rounded-xl bg-slate-100 p-2 text-slate-600"
+            >
+              <Bell size={18} />
+              {unreadCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              className="rounded-xl border border-slate-200 p-2 text-slate-700"
+            >
+              {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
+            </button>
           </div>
         </div>
+
+        {/* MOBILE DRAWER */}
+        {mobileMenuOpen && (
+          <div className="border-t border-slate-200 bg-white p-4 md:hidden space-y-2 text-xs">
+            {user?.role === 'admin' && (
+              <a
+                href="#admin-verification-queue"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex w-full items-center gap-2 rounded-xl p-2.5 font-bold text-purple-700 bg-purple-50 hover:bg-purple-100"
+              >
+                <ShieldCheck size={16} className="text-purple-600" />
+                Admin Verification Queue
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setIsAnalyticsOpen(true)
+                setMobileMenuOpen(false)
+              }}
+              className="flex w-full items-center gap-2 rounded-xl p-2.5 font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <TrendingUp size={16} className="text-red-600" />
+              Platform Impact & Analytics
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsOnboardingOpen(true)
+                setMobileMenuOpen(false)
+              }}
+              className="flex w-full items-center gap-2 rounded-xl p-2.5 font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <HelpCircle size={16} className="text-slate-500" />
+              Platform Tour & Guide
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsSettingsOpen(true)
+                setMobileMenuOpen(false)
+              }}
+              className="flex w-full items-center gap-2 rounded-xl p-2.5 font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Settings size={16} />
+              Account Settings & Privacy
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="flex w-full items-center gap-2 rounded-xl p-2.5 font-semibold text-red-600 hover:bg-red-50"
+            >
+              <LogOut size={16} />
+              Log Out
+            </button>
+          </div>
+        )}
       </header>
 
-      <main className="mx-auto max-w-7xl px-5 py-8 lg:px-8">
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-8">
+        {/* EMAIL VERIFICATION NOTICE (Requirement 3) */}
+        {user && !user.is_verified && (
+          <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-2xs">
+            <div className="flex items-start gap-3">
+              <AlertTriangle size={20} className="text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-xs font-bold text-amber-900">
+                  Email Address Unverified
+                </h3>
+                <p className="mt-0.5 text-[11px] text-amber-800">
+                  Verify your email to receive emergency blood match alerts and official verification certificates.
+                </p>
+                {emailResendMessage && (
+                  <p className="mt-1 text-[11px] font-semibold text-amber-900">
+                    {emailResendMessage}
+                  </p>
+                )}
+              </div>
+            </div>
 
-        {/* WELCOME */}
-        <section className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleResendVerificationEmail()}
+                disabled={emailResending}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60 shadow-xs"
+              >
+                <Mail size={13} />
+                {emailResending ? 'Sending...' : 'Resend Verification Link'}
+              </button>
 
+              {import.meta.env.DEV && (
+                <button
+                  type="button"
+                  onClick={() => void handleDevVerify()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 shadow-xs"
+                  title="Development-only instant verification helper"
+                >
+                  <CheckCircle2 size={13} className="text-emerald-600" />
+                  Dev Quick-Verify
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* CLINICAL DEFERRAL BANNER FOR DONORS (Requirement 4 & D) */}
+        {isDonor && deferralStatus && deferralStatus.days_remaining > 0 && (
+          <section className="rounded-2xl border border-red-200 bg-red-50/70 p-5 shadow-2xs">
+            <div className="flex items-start gap-3.5">
+              <div className="rounded-xl bg-red-100 p-2 text-red-700">
+                <Clock size={22} />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-red-900">
+                  Post-Donation Clinical Deferral Active
+                </h3>
+                <p className="text-xs leading-5 text-red-800">
+                  Thank you for your life-saving blood donation! In accordance with clinical deferral standards ({deferralStatus.deferral_days}-day recovery window), your availability is currently paused so your body can safely replenish red blood cells. You are not permanently restricted.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-4 text-xs font-semibold text-red-900">
+                  <span>
+                    Days Remaining:{' '}
+                    <strong className="text-red-700">{deferralStatus.days_remaining} days</strong>
+                  </span>
+                  {deferralStatus.next_eligible_date && (
+                    <span>
+                      Next Eligible Review Date:{' '}
+                      <strong>{new Date(deferralStatus.next_eligible_date).toLocaleDateString()}</strong>
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* WELCOME BANNER */}
+        <section className="flex flex-col justify-between gap-4 rounded-3xl bg-white p-6 shadow-sm border border-slate-100 sm:flex-row sm:items-center sm:p-8">
           <div>
-            <p className="text-sm font-semibold text-red-600">
-              YOUR BLOODLIFE SPACE
-            </p>
-
-            <h1 className="mt-2 text-3xl font-extrabold text-slate-900">
-              Welcome, {user.full_name.split(' ')[0]}!
+            <span className="text-xs font-bold uppercase tracking-wider text-red-600">
+              BloodLife Community Portal
+            </span>
+            <h1 className="mt-1 text-2xl sm:text-3xl font-extrabold text-slate-900">
+              Welcome back, {user.full_name ? user.full_name.split(' ')[0] : 'Member'}!
             </h1>
-
-            <p className="mt-2 text-slate-500">
+            <p className="mt-1 text-xs text-slate-500">
               {isDonor
-                ? 'Your willingness to donate can make a meaningful difference.'
-                : 'Create blood requests and track their progress.'}
+                ? 'Thank you for your willingness to donate blood and save lives.'
+                : 'Create blood requests, track accepted donors, and locate certified blood banks.'}
             </p>
           </div>
 
           <button
             onClick={() => void loadDashboard()}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700"
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 shadow-xs"
           >
-            <RefreshCw size={16} />
-            Refresh dashboard
+            <RefreshCw size={14} />
+            Refresh Dashboard
           </button>
-
         </section>
 
-        {/* ACCOUNT INFORMATION */}
-        <section className="mt-8 grid gap-5 md:grid-cols-3">
-
+        {/* ACCOUNT INFORMATION CARDS */}
+        <section className="grid gap-5 md:grid-cols-3">
           <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm md:col-span-2">
             <div className="flex items-start gap-4">
-
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-600">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-600">
                 <UserRound size={24} />
               </div>
 
               <div>
                 <h2 className="font-bold text-slate-900">
-                  Account information
+                  {user.full_name}
                 </h2>
-
-                <p className="mt-1 break-all text-sm text-slate-500">
+                <p className="mt-0.5 break-all text-xs text-slate-500">
                   {user.email}
                 </p>
 
                 <div className="mt-3 flex flex-wrap gap-2">
-
-                  <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-semibold capitalize text-red-700">
-                    {user.role}
+                  <span className="rounded-full bg-red-50 px-3 py-0.5 text-xs font-semibold capitalize text-red-700">
+                    Role: {user.role}
                   </span>
 
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-0.5 text-xs font-semibold text-emerald-700">
                     <ShieldCheck size={13} />
-                    {user.is_active ? 'Active account' : 'Inactive account'}
+                    {user.is_active ? 'Active Account' : 'Inactive Account'}
                   </span>
 
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-xs font-semibold ${
+                      user.is_verified
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'bg-amber-50 text-amber-700'
+                    }`}
+                  >
+                    <CheckCircle2 size={13} />
+                    {user.is_verified ? 'Verified Email' : 'Unverified Email'}
+                  </span>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="rounded-2xl bg-red-600 p-6 text-white">
-
+          {/* NOTIFICATION STAT CARD */}
+          <button
+            type="button"
+            onClick={() => setIsNotifModalOpen(true)}
+            className="rounded-2xl bg-gradient-to-br from-red-600 to-rose-700 p-6 text-white shadow-md shadow-red-200 text-left transition hover:brightness-105"
+          >
             <div className="flex items-center justify-between">
-              <p className="text-sm text-red-100">Notifications</p>
-              <Bell size={21} />
+              <p className="text-xs font-medium text-red-100 uppercase tracking-wider">
+                Notifications
+              </p>
+              <Bell size={20} />
             </div>
 
-            <p className="mt-4 text-4xl font-extrabold">
+            <p className="mt-3 text-4xl font-extrabold">
               {unreadCount}
             </p>
 
-            <p className="mt-1 text-sm text-red-100">
-              Unread notifications
+            <p className="mt-1 text-xs text-red-100">
+              Unread match notifications (Click to view)
             </p>
-
-          </div>
-
+          </button>
         </section>
 
-        {/* DONOR DASHBOARD */}
+        {/* DONOR DASHBOARD: REQUEST RESPONSES, PROFILE & HISTORY */}
         {isDonor && (
-          <section className="mt-8 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
+          <div className="space-y-8">
+            {/* DONOR EMERGENCY REQUESTS & RESPONSE WORKSPACE */}
+            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div className="flex items-center gap-3">
+                  <div className="rounded-xl bg-red-50 p-2.5 text-red-600">
+                    <Bell size={22} />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold text-slate-900">
+                      Emergency Blood Requests &amp; Responses
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Review matching requests. Accept a request to exchange contact details and coordinate donation.
+                    </p>
+                  </div>
+                </div>
 
-            <div className="flex items-center gap-3">
-
-              <div className="rounded-xl bg-red-50 p-3 text-red-600">
-                <HeartHandshake size={23} />
+                <button
+                  type="button"
+                  onClick={() => setIsNotifModalOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Bell size={14} className="text-red-600" />
+                  Open Notifications Center ({unreadCount} unread)
+                </button>
               </div>
 
-              <div>
-                <h2 className="text-xl font-bold text-slate-900">
-                  Donor Profile
-                </h2>
-
-                <p className="text-sm text-slate-500">
-                  Complete your information to participate in donor discovery.
-                </p>
+              {/* 4 Status Tabs */}
+              <div className="flex flex-wrap gap-2 border-b border-slate-100 pb-3">
+                <button
+                  type="button"
+                  onClick={() => setDonorTab('pending')}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    donorTab === 'pending'
+                      ? 'bg-red-600 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  Pending Requests ({pendingParticipations.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDonorTab('accepted')}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    donorTab === 'accepted'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  Accepted Requests ({acceptedParticipations.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDonorTab('rejected')}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    donorTab === 'rejected'
+                      ? 'bg-slate-700 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  Rejected Requests ({rejectedParticipations.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDonorTab('completed')}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    donorTab === 'completed'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  Completed Donations ({completedParticipations.length})
+                </button>
               </div>
 
-            </div>
+              {donorResponseFeedback && (
+                <div
+                  className={`rounded-xl border p-3.5 text-xs font-semibold ${
+                    donorResponseFeedback.type === 'success'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-red-200 bg-red-50 text-red-700'
+                  }`}
+                >
+                  {donorResponseFeedback.text}
+                </div>
+              )}
 
-            <form
-              onSubmit={handleProfileSubmit}
-              className="mt-7 space-y-5"
-            >
+              {/* TAB 1: PENDING REQUESTS */}
+              {donorTab === 'pending' && (
+                pendingParticipations.length > 0 ? (
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {pendingParticipations.map((p) => {
+                      const isBusy = donorActionLoadingId === p.id
+                      return (
+                        <div
+                          key={p.id}
+                          className="rounded-2xl border border-red-200 bg-red-50/30 p-5 space-y-3 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="rounded-lg bg-red-600 px-2.5 py-1 text-xs font-black text-white">
+                                {p.request?.blood_group || donorProfile?.blood_group || 'Blood'}
+                              </span>
+                              <span className="font-bold text-slate-900">
+                                Request #{p.request_id}
+                              </span>
+                            </div>
+                            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold uppercase text-amber-800">
+                              {p.request?.urgency || 'HIGH'} URGENCY
+                            </span>
+                          </div>
 
-              <div className="grid gap-5 sm:grid-cols-2">
+                          <div className="space-y-1 text-slate-700">
+                            <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                              <Building size={14} className="text-red-500" />
+                              {p.request?.hospital_name || 'Hospital Emergency'}
+                            </p>
+                            <p className="text-slate-600">
+                              <strong>Location:</strong> {p.request?.locality ? `${p.request.locality}, ` : ''}{p.request?.city || 'City'}
+                            </p>
+                            {p.request?.patient_name && (
+                              <p className="text-slate-600">
+                                <strong>Patient:</strong> {p.request.patient_name}
+                              </p>
+                            )}
+                            <p className="text-slate-600">
+                              <strong>Requester:</strong> {p.request?.requester_name || 'Verified Requester'} · <strong>Units:</strong> {p.request?.units_required || 1}
+                            </p>
+                            <p className="text-slate-500">
+                              <strong>Created:</strong> {new Date(p.created_at).toLocaleDateString()}
+                              {p.request?.required_date ? ` · Needed by: ${p.request.required_date}` : ''}
+                            </p>
+                            {p.request?.notes && (
+                              <p className="italic text-slate-500">
+                                Note: {p.request.notes}
+                              </p>
+                            )}
+                          </div>
 
+                          <div className="flex items-center gap-1.5 rounded-lg bg-white/80 border border-slate-200/70 px-3 py-2 text-[11px] text-slate-500">
+                            <Lock size={12} className="shrink-0 text-slate-400" />
+                            <span>Contact details remain protected until you accept this request.</span>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleDonorAcceptParticipation(p.id)}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-red-700 disabled:opacity-60"
+                            >
+                              <HeartHandshake size={15} />
+                              {isBusy ? 'Processing...' : 'Accept Request'}
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleDonorRejectParticipation(p.id)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                            >
+                              <ThumbsDown size={14} />
+                              Reject Request
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-400">
+                    No pending blood requests awaiting your response right now.
+                  </div>
+                )
+              )}
+
+              {/* TAB 2: ACCEPTED REQUESTS (WITH CONTACT DETAILS EXCHANGE) */}
+              {donorTab === 'accepted' && (
+                acceptedParticipations.length > 0 ? (
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {acceptedParticipations.map((p) => {
+                      const reqPhone = p.requester_phone || p.request?.requester_phone
+                      const reqEmail = p.requester_email || p.request?.requester_email
+                      return (
+                        <div
+                          key={p.id}
+                          className="rounded-2xl border border-emerald-200 bg-emerald-50/30 p-5 space-y-3 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="rounded-lg bg-red-600 px-2.5 py-1 text-xs font-black text-white">
+                                {p.request?.blood_group || donorProfile?.blood_group || 'Blood'}
+                              </span>
+                              <span className="font-bold text-slate-900">
+                                Request #{p.request_id}
+                              </span>
+                            </div>
+                            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
+                              {p.status}
+                            </span>
+                          </div>
+
+                          <div className="space-y-1 text-slate-700">
+                            <p className="font-bold text-slate-900">
+                              {p.request?.hospital_name || p.hospital_name || 'Hospital Emergency'}
+                            </p>
+                            <p className="text-slate-600">
+                              {p.request?.locality ? `${p.request.locality}, ` : ''}{p.request?.city || p.hospital_location || 'Local area'}
+                            </p>
+                            {p.request?.patient_name && (
+                              <p className="text-slate-600">
+                                <strong>Patient:</strong> {p.request.patient_name}
+                              </p>
+                            )}
+                            <p className="text-slate-500">
+                              <strong>Accepted:</strong> {p.accepted_at ? new Date(p.accepted_at).toLocaleString() : 'Active'}
+                            </p>
+                          </div>
+
+                          {/* Contact Exchange Box */}
+                          <div className="rounded-xl border border-emerald-200 bg-white p-3.5 space-y-1.5">
+                            <p className="font-bold text-emerald-900 flex items-center gap-1.5">
+                              <ShieldCheck size={14} className="text-emerald-600" />
+                              Requestor Contact Details Unlocked
+                            </p>
+                            <p className="text-slate-700">
+                              <strong>Coordinator:</strong> {p.request?.requester_name || 'Requester'}
+                            </p>
+                            <div className="flex flex-wrap gap-4 pt-1">
+                              {reqPhone ? (
+                                <a
+                                  href={`tel:${reqPhone}`}
+                                  className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline"
+                                >
+                                  <Phone size={13} />
+                                  {reqPhone}
+                                </a>
+                              ) : (
+                                <span className="text-slate-400">No phone number supplied</span>
+                              )}
+                              {reqEmail && (
+                                <a
+                                  href={`mailto:${reqEmail}`}
+                                  className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline break-all"
+                                >
+                                  <Mail size={13} />
+                                  {reqEmail}
+                                </a>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between pt-1">
+                            <span className="text-[11px] text-slate-400">
+                              {p.request?.required_date ? `Needed by ${p.request.required_date}` : `Units needed: ${p.request?.units_required || 1}`}
+                            </span>
+                            {p.status === 'ACCEPTED' ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedPartForReport(p)
+                                  setIsReportModalOpen(true)
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 shadow-2xs"
+                              >
+                                <FileCheck size={14} />
+                                Report Donation
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600">
+                                <Clock size={13} />
+                                {p.status === 'DONATION_REPORTED'
+                                  ? 'Awaiting Requester Confirmation'
+                                  : p.status === 'REQUESTER_CONFIRMED'
+                                    ? 'Awaiting Admin Approval'
+                                    : p.status}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-400">
+                    You have no accepted blood requests yet.
+                  </div>
+                )
+              )}
+
+              {/* TAB 3: REJECTED / CLOSED REQUESTS */}
+              {donorTab === 'rejected' && (
+                rejectedParticipations.length > 0 ? (
+                  <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 overflow-hidden text-xs">
+                    {rejectedParticipations.map((p) => (
+                      <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 p-4 bg-white">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-800">
+                              Request #{p.request_id} · {p.request?.hospital_name || 'Hospital'}
+                            </span>
+                            <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                              {p.request?.blood_group || donorProfile?.blood_group}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-slate-400">
+                            {p.declined_at
+                              ? `Rejected on ${new Date(p.declined_at).toLocaleString()}`
+                              : `Updated on ${new Date(p.updated_at).toLocaleString()}`}
+                          </p>
+                        </div>
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold uppercase text-slate-600">
+                          {p.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-400">
+                    No rejected or closed requests in your response history.
+                  </div>
+                )
+              )}
+
+              {/* TAB 4: COMPLETED DONATIONS */}
+              {donorTab === 'completed' && (
+                completedParticipations.length > 0 ? (
+                  <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 overflow-hidden text-xs">
+                    {completedParticipations.map((p) => (
+                      <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 p-4 bg-white">
+                        <div>
+                          <span className="font-bold text-slate-900">
+                            Request #{p.request_id} · {p.hospital_name || p.request?.hospital_name}
+                          </span>
+                          <p className="mt-0.5 text-slate-500">
+                            {p.units_donated} unit(s) · Donated on {p.donation_date || 'Verified'}
+                          </p>
+                        </div>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
+                          <CheckCircle2 size={12} />
+                          {p.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-400">
+                    Completed and admin-approved donations will appear here and in Donation History below.
+                  </div>
+                )
+              )}
+            </section>
+
+            {/* DONOR PROFILE FORM */}
+            <section className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-red-50 p-2.5 text-red-600">
+                  <HeartHandshake size={23} />
+                </div>
                 <div>
-                  <label className="mb-2 block text-sm font-semibold text-slate-700">
-                    Mobile number
-                  </label>
+                  <h2 className="text-xl font-bold text-slate-900">
+                    Donor Profile & Registration
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Manage your personal details, blood group, location coordinates, and donation availability.
+                  </p>
+                </div>
+              </div>
 
-                  <div className="relative">
-                    <Phone
-                      className="absolute left-3 top-3.5 text-slate-400"
-                      size={18}
-                    />
-
+              <form onSubmit={handleProfileSubmit} className="mt-6 space-y-5">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Full Name *
+                    </label>
                     <input
-                      type="tel"
+                      type="text"
                       required
-                      maxLength={15}
-                      value={form.phone || ''}
+                      value={form.full_name || ''}
+                      onChange={(e) => setForm({ ...form, full_name: e.target.value })}
+                      placeholder="Enter your full name"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Blood Group *
+                    </label>
+                    <select
+                      required
+                      value={form.blood_group}
                       onChange={(e) =>
-                        setForm({ ...form, phone: e.target.value })
+                        setForm({
+                          ...form,
+                          blood_group: e.target.value as BloodGroup,
+                        })
                       }
-                      placeholder="Enter your mobile number"
-                      className="w-full rounded-xl border border-slate-200 py-3 pl-10 pr-4 outline-none focus:border-red-500 focus:ring-2 focus:ring-red-100"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
+                    >
+                      {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((group) => (
+                        <option key={group} value={group}>
+                          {group}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Mobile Number (Protected) *
+                    </label>
+                    <div className="relative">
+                      <Phone className="absolute left-3 top-3 text-slate-400" size={16} />
+                      <input
+                        type="tel"
+                        required
+                        maxLength={18}
+                        value={form.phone || ''}
+                        onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                        placeholder="e.g. +91 98765 43210"
+                        className="w-full rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-sm outline-none focus:border-red-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      City *
+                    </label>
+                    <input
+                      required
+                      value={form.city}
+                      onChange={(e) => setForm({ ...form, city: e.target.value })}
+                      placeholder="e.g. Bengaluru"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Locality / Area
+                    </label>
+                    <input
+                      value={form.locality || ''}
+                      onChange={(e) => setForm({ ...form, locality: e.target.value })}
+                      placeholder="e.g. Whitefield, Indiranagar"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Last Blood Donation Date
+                    </label>
+                    <input
+                      type="date"
+                      value={form.last_donation_date || ''}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          last_donation_date: e.target.value || null,
+                        })
+                      }
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
                     />
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-2 block text-sm font-semibold text-slate-700">
-                    Blood group
-                  </label>
+                {/* GPS COORDINATE CARD */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold text-slate-800">
+                        Donor Location Coordinates
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {form.latitude && form.longitude
+                          ? `GPS Coordinates: ${form.latitude.toFixed(4)}, ${form.longitude.toFixed(4)}`
+                          : 'No GPS set. BloodLife will automatically use your city center coordinates.'}
+                      </p>
+                    </div>
 
-                  <select
-                    required
-                    value={form.blood_group}
+                    <button
+                      type="button"
+                      onClick={handleCaptureLocation}
+                      disabled={locCapturing}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                    >
+                      <Crosshair size={15} className="text-red-600" />
+                      {locCapturing ? 'Detecting GPS...' : 'Use Current Device GPS'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* DISCOVERY CONSENT */}
+                <label className="flex items-start gap-3 rounded-xl bg-slate-50 p-4 border border-slate-200/60">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.discovery_consent)}
                     onChange={(e) =>
                       setForm({
                         ...form,
-                        blood_group: e.target.value as BloodGroup,
+                        discovery_consent: e.target.checked,
                       })
                     }
-                    className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 outline-none focus:border-red-500"
-                  >
-                    {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map(
-                      (group) => (
-                        <option key={group} value={group}>
-                          {group}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-semibold text-slate-700">
-                    City
-                  </label>
-
-                  <input
-                    required
-                    value={form.city}
-                    onChange={(e) =>
-                      setForm({ ...form, city: e.target.value })
-                    }
-                    placeholder="e.g. Bengaluru"
-                    className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-red-500"
+                    className="mt-1 h-4 w-4 accent-red-600"
                   />
-                </div>
+                  <span className="text-xs leading-5 text-slate-600">
+                    <strong>Enable Nearby Discovery Consent:</strong> I agree to allow eligible requesters to discover my profile on the map within my area. My phone number and exact street address remain strictly confidential.
+                  </span>
+                </label>
 
-                <div>
-                  <label className="mb-2 block text-sm font-semibold text-slate-700">
-                    Locality
-                  </label>
-
-                  <input
-                    value={form.locality || ''}
-                    onChange={(e) =>
-                      setForm({ ...form, locality: e.target.value })
-                    }
-                    placeholder="e.g. Whitefield"
-                    className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-red-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-semibold text-slate-700">
-                    Last blood donation date
-                  </label>
-
-                  <input
-                    type="date"
-                    value={form.last_donation_date || ''}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        last_donation_date: e.target.value || null,
-                      })
-                    }
-                    className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-red-500"
-                  />
-                </div>
-
-              </div>
-
-              <label className="flex items-start gap-3 rounded-xl bg-slate-50 p-4">
-
-                <input
-                  type="checkbox"
-                  checked={Boolean(form.discovery_consent)}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      discovery_consent: e.target.checked,
-                    })
-                  }
-                  className="mt-1 h-4 w-4 accent-red-600"
-                />
-
-                <span className="text-sm leading-6 text-slate-600">
-                  I consent to having my donor profile included in BloodLife
-                  donor searches. My contact details must only be shared
-                  according to the platform's privacy and contact rules.
-                </span>
-
-              </label>
-
-              <div className="flex flex-wrap items-center gap-4">
-
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-6 py-3 font-semibold text-white hover:bg-red-700 disabled:opacity-60"
-                >
-                  <Save size={18} />
-                  {saving
-                    ? 'Saving...'
-                    : donorProfile
-                      ? 'Update donor profile'
-                      : 'Save donor profile'}
-                </button>
-
-                {donorProfile && (
+                {/* SAVE ACTIONS */}
+                <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
-                    type="button"
-                    onClick={() => void handleAvailability()}
-                    className={`rounded-xl px-5 py-3 font-semibold ${
-                      donorProfile.is_available
-                        ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-6 py-3 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60 shadow-sm shadow-red-200"
                   >
-                    {donorProfile.is_available
-                      ? 'Available — turn off'
-                      : 'Currently unavailable — turn on'}
+                    <Save size={16} />
+                    {saving
+                      ? 'Saving Profile...'
+                      : donorProfile
+                        ? 'Update Donor Profile'
+                        : 'Create Donor Profile'}
                   </button>
+
+                  {donorProfile && (
+                    <button
+                      type="button"
+                      onClick={() => void handleAvailability()}
+                      className={`rounded-xl px-5 py-3 text-sm font-semibold transition ${
+                        donorProfile.is_available
+                          ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                          : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                      }`}
+                    >
+                      {donorProfile.is_available
+                        ? 'Status: Available to Donate (Click to Pause)'
+                        : 'Status: Unavailable (Click to Activate)'}
+                    </button>
+                  )}
+                </div>
+
+                {profileMessage && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-medium text-slate-700">
+                    {profileMessage}
+                  </div>
                 )}
+              </form>
+            </section>
 
-              </div>
-
-              {profileMessage && (
-                <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
-                  {profileMessage}
-                </p>
-              )}
-
-            </form>
-
-            {donorProfile && (
-              <div className="mt-6 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-3">
-
-                <div>
-                  <p className="text-xs font-medium uppercase text-slate-400">
-                    Profile status
-                  </p>
-                  <p className="mt-1 font-semibold text-slate-800">
-                    Registered
-                  </p>
-                </div>
-
-                <div>
-                  <p className="text-xs font-medium uppercase text-slate-400">
-                    Blood group
-                  </p>
-                  <p className="mt-1 text-lg font-bold text-red-600">
-                    {donorProfile.blood_group}
-                  </p>
-                </div>
-
-                <div>
-                  <p className="text-xs font-medium uppercase text-slate-400">
-                    Availability
-                  </p>
-                  <p
-                    className={`mt-1 font-semibold ${
-                      donorProfile.is_available
-                        ? 'text-emerald-600'
-                        : 'text-slate-500'
-                    }`}
-                  >
-                    {donorProfile.is_available
-                      ? 'Available'
-                      : 'Not available'}
-                  </p>
-                </div>
-
-              </div>
-            )}
-
-          </section>
+            {/* MY DONATION HISTORY & E-CERTIFICATES (Requirement E & F) */}
+            <DonationHistory />
+          </div>
         )}
 
-        {/* REQUESTER DASHBOARD */}
-        {!isDonor && (
-          <div className="mt-8 space-y-8">
+        {/* ADMIN CONSOLE: OVERVIEW, REQUEST MODERATION & VERIFICATION QUEUE */}
+        {user?.role === 'admin' && (
+          <AdminVerificationQueue />
+        )}
 
-            {/* CREATE BLOOD REQUEST */}
+        {/* REQUESTER DASHBOARD: BROADCAST & TRACKING */}
+        {!isDonor && user?.role !== 'admin' && (
+          <div className="space-y-8">
             <section className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
-
               <div className="flex items-center gap-3">
-
-                <div className="rounded-xl bg-red-50 p-3 text-red-600">
+                <div className="rounded-xl bg-red-50 p-2.5 text-red-600">
                   <Droplets size={24} />
                 </div>
-
                 <div>
                   <h2 className="text-xl font-bold text-slate-900">
-                    Request Blood
+                    Create Emergency Blood Request
                   </h2>
-
-                  <p className="text-sm text-slate-500">
-                    Enter the blood group and details of your requirement.
+                  <p className="text-xs text-slate-500">
+                    Submit a requirement to automatically notify compatible voluntary donors in your locality.
                   </p>
                 </div>
-
               </div>
 
-              <form
-                onSubmit={handleRequestSubmit}
-                className="mt-7 space-y-5"
-              >
-
-                <div className="grid gap-5 sm:grid-cols-2">
-
-                  {/* BLOOD GROUP */}
+              <form onSubmit={handleRequestSubmit} className="mt-6 space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   <div>
-                    <label className="mb-2 block text-sm font-semibold text-slate-700">
-                      Required blood group
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Required Blood Group *
                     </label>
-
                     <select
                       required
                       value={requestForm.blood_group}
@@ -711,24 +1525,20 @@ function DashboardPage() {
                           blood_group: e.target.value as BloodGroup,
                         })
                       }
-                      className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 outline-none focus:border-red-500"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
                     >
-                      {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map(
-                        (group) => (
-                          <option key={group} value={group}>
-                            {group}
-                          </option>
-                        ),
-                      )}
+                      {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((group) => (
+                        <option key={group} value={group}>
+                          {group}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
-                  {/* UNITS */}
                   <div>
-                    <label className="mb-2 block text-sm font-semibold text-slate-700">
-                      Units required
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Units Required *
                     </label>
-
                     <input
                       type="number"
                       required
@@ -741,16 +1551,14 @@ function DashboardPage() {
                           units_required: Number(e.target.value),
                         })
                       }
-                      className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-red-500"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
                     />
                   </div>
 
-                  {/* HOSPITAL */}
                   <div>
-                    <label className="mb-2 block text-sm font-semibold text-slate-700">
-                      Hospital name
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Hospital / Blood Center Name *
                     </label>
-
                     <input
                       type="text"
                       required
@@ -761,17 +1569,15 @@ function DashboardPage() {
                           hospital_name: e.target.value,
                         })
                       }
-                      placeholder="Enter hospital name"
-                      className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-red-500"
+                      placeholder="e.g. Victoria Hospital"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
                     />
                   </div>
 
-                  {/* CITY */}
                   <div>
-                    <label className="mb-2 block text-sm font-semibold text-slate-700">
-                      City
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      City *
                     </label>
-
                     <input
                       type="text"
                       required
@@ -783,16 +1589,14 @@ function DashboardPage() {
                         })
                       }
                       placeholder="e.g. Bengaluru"
-                      className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-red-500"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
                     />
                   </div>
 
-                  {/* LOCALITY */}
                   <div>
-                    <label className="mb-2 block text-sm font-semibold text-slate-700">
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                       Locality
                     </label>
-
                     <input
                       type="text"
                       value={requestForm.locality || ''}
@@ -802,17 +1606,15 @@ function DashboardPage() {
                           locality: e.target.value,
                         })
                       }
-                      placeholder="e.g. Whitefield"
-                      className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-red-500"
+                      placeholder="e.g. Shivaji Nagar"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
                     />
                   </div>
 
-                  {/* URGENCY */}
                   <div>
-                    <label className="mb-2 block text-sm font-semibold text-slate-700">
-                      Urgency
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Urgency Level *
                     </label>
-
                     <select
                       required
                       value={requestForm.urgency}
@@ -822,24 +1624,83 @@ function DashboardPage() {
                           urgency: e.target.value as RequestUrgency,
                         })
                       }
-                      className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 outline-none focus:border-red-500"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
                     >
-                      <option value="normal">Normal</option>
-                      <option value="high">High</option>
-                      <option value="critical">Critical</option>
+                      <option value="normal">Normal (Routine requirement)</option>
+                      <option value="high">High (Needed within 12 hours)</option>
+                      <option value="critical">Critical (Immediate emergency)</option>
                     </select>
                   </div>
 
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Coordinator Phone (Exchanged After Accept) *
+                    </label>
+                    <div className="relative">
+                      <Phone className="absolute left-3 top-3 text-slate-400" size={16} />
+                      <input
+                        type="tel"
+                        required
+                        maxLength={20}
+                        value={requestForm.contact_phone || ''}
+                        onChange={(e) =>
+                          setRequestForm({
+                            ...requestForm,
+                            contact_phone: e.target.value,
+                          })
+                        }
+                        placeholder="e.g. +91 98765 43210"
+                        className="w-full rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-sm outline-none focus:border-red-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Patient Name (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={requestForm.patient_name || ''}
+                      onChange={(e) =>
+                        setRequestForm({
+                          ...requestForm,
+                          patient_name: e.target.value,
+                        })
+                      }
+                      placeholder="Patient / Ward reference"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Required Donation Date (Optional)
+                    </label>
+                    <div className="relative">
+                      <Calendar className="absolute left-3 top-3 text-slate-400" size={16} />
+                      <input
+                        type="date"
+                        value={requestForm.required_date || ''}
+                        onChange={(e) =>
+                          setRequestForm({
+                            ...requestForm,
+                            required_date: e.target.value,
+                          })
+                        }
+                        className="w-full rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-sm outline-none focus:border-red-500"
+                      />
+                    </div>
+                  </div>
                 </div>
 
-                {/* NOTES */}
                 <div>
-                  <label className="mb-2 block text-sm font-semibold text-slate-700">
-                    Additional information
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                    Additional Instructions / Notes
                   </label>
-
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={requestForm.notes || ''}
                     onChange={(e) =>
                       setRequestForm({
@@ -847,124 +1708,114 @@ function DashboardPage() {
                         notes: e.target.value,
                       })
                     }
-                    placeholder="Optional details about the blood requirement..."
-                    className="w-full rounded-xl border border-slate-200 px-4 py-3 outline-none focus:border-red-500"
+                    placeholder="Patient ward, contact coordinator name, replacement requirements..."
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm outline-none focus:border-red-500"
                   />
                 </div>
 
-                {/* SUBMIT */}
                 <button
                   type="submit"
                   disabled={requestSaving}
-                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-6 py-3 font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-6 py-3 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60 shadow-sm shadow-red-200"
                 >
-                  <Droplets size={18} />
-                  {requestSaving
-                    ? 'Submitting...'
-                    : 'Submit Blood Request'}
+                  <Droplets size={16} />
+                  {requestSaving ? 'Posting Request...' : 'Broadcast Emergency Blood Request'}
                 </button>
 
                 {requestMessage && (
-                  <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
+                  <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-800">
                     {requestMessage}
                   </p>
                 )}
-
               </form>
             </section>
 
-            {/* MY BLOOD REQUESTS */}
-            <section className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
-
-              <h2 className="text-lg font-bold text-slate-900">
-                My blood requests
-              </h2>
-
-              <p className="mt-1 text-sm text-slate-500">
-                Track the requests submitted through your account.
-              </p>
-
-              {requests.length > 0 ? (
-                <div className="mt-5 space-y-3">
-
-                  {requests.map((request) => (
-                    <div
-                      key={request.id}
-                      className="rounded-xl border border-slate-100 p-4"
-                    >
-
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-
-                        <p className="font-bold text-slate-900">
-                          {request.blood_group} · {request.units_required} unit(s)
-                        </p>
-
-                        <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-semibold capitalize text-red-700">
-                          {request.urgency}
-                        </span>
-
-                      </div>
-
-                      <p className="mt-2 text-sm text-slate-600">
-                        {request.hospital_name} · {request.city}
-                      </p>
-
-                      <p className="mt-1 text-xs text-slate-400">
-                        Request #{request.id} · Status: {request.status}
-                      </p>
-
-                    </div>
-                  ))}
-
-                </div>
-              ) : (
-                <p className="mt-5 rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">
-                  No blood requests yet. Submit your first request above.
-                </p>
-              )}
-
-            </section>
-
+            {/* REQUESTER TRACKING & VERIFICATION REVIEW (Requirement G, B, C) */}
+            <RequesterTracking
+              requests={requests}
+              onRefreshRequests={() => void loadDashboard()}
+            />
           </div>
         )}
 
-        {/* INFORMATION CARDS */}
-        <section className="mt-8 grid gap-5 md:grid-cols-2">
+        {/* SECTION 2: NEARBY DONOR DISCOVERY */}
+        <NearbyDonorMap city={discoveryCity} />
 
+        {/* SECTION 3: NEARBY BLOOD BANKS */}
+        <NearbyBloodBanks city={discoveryCity} />
+
+        {/* SECTION 4: WBC HEALTH DASHBOARD */}
+        <WBCDashboard />
+
+        {/* BOTTOM SUMMARY CARDS */}
+        <section className="grid gap-5 md:grid-cols-2">
           <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
             <MapPin className="text-red-600" size={24} />
-
-            <h3 className="mt-4 font-bold text-slate-900">
-              Donor discovery
+            <h3 className="mt-3 font-bold text-slate-900">
+              Community Donor Matching
             </h3>
-
-            <p className="mt-2 text-sm leading-6 text-slate-500">
-              Find potential donors using blood group compatibility and location.
+            <p className="mt-1.5 text-xs leading-5 text-slate-500">
+              BloodLife connects consenting voluntary blood donors with people in urgent need based on compatibility and geographical proximity.
             </p>
           </div>
 
           <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
             <Activity className="text-red-600" size={24} />
-
-            <h3 className="mt-4 font-bold text-slate-900">
-              Community impact
+            <h3 className="mt-3 font-bold text-slate-900">
+              Responsible Health Management
             </h3>
-
-            <p className="mt-2 text-sm leading-6 text-slate-500">
-              BloodLife helps connect voluntary donors with people seeking blood.
+            <p className="mt-1.5 text-xs leading-5 text-slate-500">
+              Track your WBC counts and laboratory health history responsibly. Always consult licensed medical clinicians for medical diagnoses.
             </p>
           </div>
-
         </section>
-
-        {/* FOOTER NOTICE */}
-        <p className="mt-8 text-center text-xs leading-5 text-slate-400">
-          BloodLife is a community connection platform, not an emergency
-          medical service. For urgent needs, contact hospitals and blood banks
-          directly.
-        </p>
-
       </main>
+
+      {/* NOTIFICATION MODAL */}
+      <NotificationModal
+        notifications={notifications}
+        isOpen={isNotifModalOpen}
+        onClose={() => setIsNotifModalOpen(false)}
+        onRefresh={() => void loadDashboard()}
+        onOpenReportModal={handleOpenReportModal}
+      />
+
+      {/* REPORT DONATION MODAL */}
+      {selectedPartForReport && (
+        <ReportDonationModal
+          participation={selectedPartForReport}
+          isOpen={isReportModalOpen}
+          onClose={() => {
+            setIsReportModalOpen(false)
+            setSelectedPartForReport(null)
+          }}
+          onSuccess={() => void loadDashboard()}
+        />
+      )}
+
+      {/* USER ONBOARDING MODAL (Requirement 19) */}
+      <OnboardingModal
+        isOpen={isOnboardingOpen}
+        onClose={() => setIsOnboardingOpen(false)}
+        userRole={user.role}
+      />
+
+      {/* PLATFORM ANALYTICS MODAL (Requirement 14) */}
+      <AnalyticsModal
+        isOpen={isAnalyticsOpen}
+        onClose={() => setIsAnalyticsOpen(false)}
+      />
+
+      {/* ACCOUNT SETTINGS & DELETION MODAL (Requirement 18) */}
+      <AccountSettingsModal
+        user={user}
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        onAccountDeleted={() => {
+          setIsSettingsOpen(false)
+          navigate('/login')
+        }}
+      />
     </div>
   )
 }

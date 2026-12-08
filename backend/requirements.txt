@@ -1,4 +1,3 @@
-
 fastapi
 uvicorn[standard]
 sqlalchemy
@@ -17,3 +16,5 @@ pdfplumber
 pillow
 pytesseract
 psycopg[binary]
+reportlab
+qrcode

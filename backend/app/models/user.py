@@ -44,6 +44,18 @@ class User(Base):
 
     is_active = Column(Boolean, default=True, nullable=False)
 
+    is_verified = Column(Boolean, default=False, nullable=False)
+
+    verification_token = Column(String(255), nullable=True)
+
+    verification_token_expires_at = Column(DateTime(timezone=True), nullable=True)
+
+    verification_sent_at = Column(DateTime(timezone=True), nullable=True)
+
+    reset_token = Column(String(255), nullable=True)
+
+    reset_token_expires_at = Column(DateTime(timezone=True), nullable=True)
+
     created_at = Column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

@@ -3,7 +3,7 @@ import { useState } from 'react'
 import {
   Routes,
   Route,
-  Navigate,
+  Link,
   useNavigate,
 } from 'react-router-dom'
 
@@ -26,6 +26,12 @@ import {
 
 import AuthPage from './pages/AuthPage'
 import DashboardPage from './pages/DashboardPage'
+import PublicCertificatePage from './pages/PublicCertificatePage'
+import NotFoundPage from './pages/NotFoundPage'
+import PrivacyPolicyPage from './pages/PrivacyPolicyPage'
+import TermsPage from './pages/TermsPage'
+import VerifyEmailPage from './pages/VerifyEmailPage'
+import ErrorBoundary from './components/ErrorBoundary'
 
 // --------------------------------------------------
 // HOME PAGE
@@ -575,6 +581,12 @@ function HomePage() {
                 <button onClick={() => scrollToSection('features')} className="text-sm text-slate-500 hover:text-red-600">
                   Features
                 </button>
+                <Link to="/privacy" className="text-sm text-slate-500 hover:text-red-600">
+                  Privacy Policy
+                </Link>
+                <Link to="/terms" className="text-sm text-slate-500 hover:text-red-600">
+                  Terms of Service
+                </Link>
                 <button onClick={openLogin} className="text-sm text-slate-500 hover:text-red-600">
                   Log In
                 </button>
@@ -600,13 +612,20 @@ function HomePage() {
 
 function App() {
   return (
-    <Routes>
-      <Route path="/" element={<HomePage />} />
-      <Route path="/login" element={<AuthPage />} />
-      <Route path="/dashboard" element={<DashboardPage />} />
-      <Route path="/donor" element={<DashboardPage />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <ErrorBoundary>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/login" element={<AuthPage />} />
+        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/donor" element={<DashboardPage />} />
+        <Route path="/verify-certificate/:code" element={<PublicCertificatePage />} />
+        <Route path="/verify-email" element={<VerifyEmailPage />} />
+        <Route path="/privacy" element={<PrivacyPolicyPage />} />
+        <Route path="/terms" element={<TermsPage />} />
+        <Route path="/not-found" element={<NotFoundPage />} />
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </ErrorBoundary>
   )
 }
 

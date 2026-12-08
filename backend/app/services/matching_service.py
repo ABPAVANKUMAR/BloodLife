@@ -1,9 +1,10 @@
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.donor_profile import DonorProfile
 from app.models.blood_request import BloodRequest
-from app.services.location_service import calculate_distance_km
+from app.services.location_service import calculate_distance_km, get_city_aliases
 
 
 RBC_COMPATIBILITY = {
@@ -34,10 +35,14 @@ def find_compatible_donors(
     if not compatible_groups:
         return []
 
+    city_aliases = get_city_aliases(blood_request.city or "")
+    city_filters = [DonorProfile.city.ilike(f"%{alias}%") for alias in city_aliases] if city_aliases else [DonorProfile.city.ilike(blood_request.city)]
+
     donors = (
         db.query(DonorProfile)
         .filter(
-            DonorProfile.city.ilike(blood_request.city),
+            DonorProfile.user_id != blood_request.requester_id,
+            or_(*city_filters),
             DonorProfile.blood_group.in_(compatible_groups),
             DonorProfile.is_available.is_(True),
             DonorProfile.discovery_consent.is_(True)

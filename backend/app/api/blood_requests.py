@@ -1,4 +1,5 @@
 
+from datetime import datetime, timezone
 from fastapi import (
     APIRouter,
     Depends,
@@ -13,6 +14,7 @@ from app.db.database import get_db
 from app.models.blood_request import BloodRequest
 from app.models.user import User
 from app.models.donor_match import DonorMatch
+from app.models.donation_participation import DonationParticipation
 
 from app.schemas.blood_request import (
     BloodRequestCreate,
@@ -23,13 +25,16 @@ from app.schemas.blood_request import (
 
 from app.core.dependencies import get_current_user
 
+from app.services.location_service import geocode_location
 from app.services.matching_service import (
     find_compatible_donors
 )
 
 from app.services.notification_service import (
-    create_blood_match_notification,
     create_requester_match_notification
+)
+from app.services.lifecycle_service import (
+    create_participations_for_request
 )
 
 
@@ -46,9 +51,16 @@ router = APIRouter(
 def process_request_matches(
     db: Session,
     blood_request: BloodRequest,
-    radius_km: int = 10
+    radius_km: int = 25
 ):
     matches = find_compatible_donors(
+        db=db,
+        blood_request=blood_request,
+        radius_km=radius_km
+    )
+
+    # Ensure eligible non-deferred donors receive participations & match notifications
+    create_participations_for_request(
         db=db,
         blood_request=blood_request,
         radius_km=radius_km
@@ -57,13 +69,6 @@ def process_request_matches(
     for match in matches:
         donor_id = match["donor_id"]
         distance = match["distance_km"]
-
-        # Notify compatible donor.
-        create_blood_match_notification(
-            db=db,
-            donor_id=donor_id,
-            blood_request=blood_request
-        )
 
         # Save a donor match only when distance is known.
         if distance is not None:
@@ -126,9 +131,16 @@ def create_blood_request(
             detail="Latitude and longitude must both be provided or both be omitted"
         )
 
+    req_payload = request_data.model_dump()
+    if req_payload.get("latitude") is None and req_payload.get("longitude") is None:
+        coords = geocode_location(req_payload.get("city"), req_payload.get("locality"))
+        if coords:
+            req_payload["latitude"] = coords[0]
+            req_payload["longitude"] = coords[1]
+
     new_request = BloodRequest(
         requester_id=current_user.id,
-        **request_data.model_dump()
+        **req_payload
     )
 
     try:
@@ -136,10 +148,11 @@ def create_blood_request(
         db.flush()
         db.refresh(new_request)
 
-        # Automatically find donors and create notifications.
+        # Record donor matches, participations, and notifications consistently
         process_request_matches(
             db=db,
-            blood_request=new_request
+            blood_request=new_request,
+            radius_km=25
         )
 
         db.commit()
@@ -228,9 +241,18 @@ def get_open_requests(
             BloodRequest.blood_group == blood_group
         )
 
-    return query.order_by(
+    rows = query.order_by(
         BloodRequest.created_at.desc()
     ).all()
+
+    safe_results = []
+    for req in rows:
+        item = BloodRequestResponse.model_validate(req)
+        # Never expose requester contact phone publicly before donor acceptance
+        if req.requester_id != current_user.id and current_user.role != "admin":
+            item.contact_phone = None
+        safe_results.append(item)
+    return safe_results
 
 
 # --------------------------------------------------
@@ -374,6 +396,16 @@ def update_request_status(
         )
 
     blood_request.status = status_data.status
+
+    if status_data.status == "cancelled":
+        now_utc = datetime.now(timezone.utc)
+        db.query(DonationParticipation).filter(
+            DonationParticipation.request_id == blood_request.id,
+            DonationParticipation.status == "PENDING"
+        ).update({
+            DonationParticipation.status: "CANCELLED",
+            DonationParticipation.cancelled_at: now_utc
+        })
 
     try:
         db.commit()

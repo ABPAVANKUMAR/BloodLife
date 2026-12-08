@@ -28,6 +28,16 @@ def create_blood_match_notification(
     if user is None:
         return False
 
+    # Check pending in session to prevent duplicate addition
+    for obj in db.new:
+        if (
+            isinstance(obj, Notification)
+            and getattr(obj, "request_id", None) == blood_request.id
+            and getattr(obj, "recipient_user_id", None) == user.id
+            and getattr(obj, "notification_type", None) == "blood_request_match"
+        ):
+            return False
+
     existing = db.query(Notification).filter(
         Notification.request_id == blood_request.id,
         Notification.recipient_user_id == user.id,

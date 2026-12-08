@@ -1,4 +1,4 @@
-﻿# Node
+# Node
 node_modules/
 frontend/node_modules/
 frontend/dist/
@@ -7,6 +7,7 @@ frontend/dist/
 __pycache__/
 *.py[cod]
 .venv/
+backend/.venv/
 venv/
 backend/venv/
 
@@ -15,9 +16,14 @@ backend/venv/
 .env.*
 !.env.example
 
-# Database
+# Database, backups, logs, generated local artifacts
 *.sqlite3
 *.db
+backend/backups/
+backend/dev_outbox/
+backend/generated_certificates/
+backend/error.log
+*.log
 
 # Editors and operating systems
 .vscode/
@@ -25,14 +31,11 @@ backend/venv/
 .DS_Store
 Thumbs.db
 
-# Logs
-*.log
-npm-debug.log*
-
 # Testing and coverage
 .coverage
 htmlcov/
 .pytest_cache/
+backend/.pytest_cache/
 
 # Build and temporary files
 dist/

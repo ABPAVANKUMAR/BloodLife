@@ -1,5 +1,5 @@
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -37,6 +37,18 @@ class BloodRequestCreate(BaseModel):
     hospital_name: str = Field(
         min_length=2,
         max_length=200
+    )
+
+    patient_name: str | None = Field(
+        default=None,
+        max_length=120
+    )
+
+    required_date: date | None = None
+
+    contact_phone: str | None = Field(
+        default=None,
+        max_length=30
     )
 
     city: str = Field(
@@ -88,7 +100,11 @@ class BloodRequestResponse(BaseModel):
     requester_id: int
     blood_group: BloodGroup
     units_required: int
+    units_fulfilled: int = 0
     hospital_name: str
+    patient_name: str | None = None
+    required_date: date | None = None
+    contact_phone: str | None = None
     city: str
     locality: str | None
     latitude: float | None

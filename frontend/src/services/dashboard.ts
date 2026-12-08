@@ -1,4 +1,3 @@
-
 import api from './api'
 
 export type BloodGroup =
@@ -12,11 +11,22 @@ export type BloodGroup =
   | 'O-'
 
 export type RequestUrgency = 'critical' | 'high' | 'normal'
-export type RequestStatus = 'open' | 'matched' | 'fulfilled' | 'cancelled'
+
+export type RequestStatus =
+  | 'open'
+  | 'matched'
+  | 'fulfilled'
+  | 'cancelled'
+
+// --------------------------------------------------
+// DONOR PROFILE TYPES
+// --------------------------------------------------
 
 export interface DonorProfile {
   id: number
   user_id: number
+  full_name?: string | null
+  email?: string | null
   blood_group: BloodGroup
   phone: string | null
   city: string
@@ -30,6 +40,7 @@ export interface DonorProfile {
 
 export interface DonorProfileInput {
   blood_group: BloodGroup
+  full_name?: string | null
   phone?: string | null
   city: string
   locality?: string | null
@@ -39,21 +50,57 @@ export interface DonorProfileInput {
   last_donation_date?: string | null
 }
 
+// --------------------------------------------------
+// NEARBY DONOR TYPES
+// --------------------------------------------------
+
 export interface NearbyDonor {
   id: number
   blood_group: BloodGroup
   city: string
   locality: string | null
+
+  // Approximate coordinates for map markers (privacy preserved)
+  latitude: number | null
+  longitude: number | null
+
   is_available: boolean
   distance_km: number | null
 }
+
+// --------------------------------------------------
+// BLOOD BANK TYPES
+// --------------------------------------------------
+
+export interface BloodBank {
+  id: string
+  name: string
+  address: string
+  city: string
+  phone: string | null
+  latitude: number
+  longitude: number
+  distance_km: number
+  source: string
+  is_verified: boolean
+  opening_hours?: string | null
+  website?: string | null
+}
+
+// --------------------------------------------------
+// BLOOD REQUEST TYPES
+// --------------------------------------------------
 
 export interface BloodRequest {
   id: number
   requester_id: number
   blood_group: BloodGroup
   units_required: number
+  units_fulfilled?: number
   hospital_name: string
+  patient_name?: string | null
+  required_date?: string | null
+  contact_phone?: string | null
   city: string
   locality: string | null
   latitude: number | null
@@ -69,6 +116,9 @@ export interface BloodRequestInput {
   blood_group: BloodGroup
   units_required: number
   hospital_name: string
+  patient_name?: string | null
+  required_date?: string | null
+  contact_phone?: string | null
   city: string
   locality?: string | null
   latitude?: number | null
@@ -76,6 +126,10 @@ export interface BloodRequestInput {
   urgency: RequestUrgency
   notes?: string | null
 }
+
+// --------------------------------------------------
+// NOTIFICATION TYPES
+// --------------------------------------------------
 
 export interface BloodNotification {
   id: number
@@ -93,7 +147,10 @@ export interface UnreadCount {
   unread_count: number
 }
 
-// Donor profile
+// --------------------------------------------------
+// DONOR PROFILE API
+// --------------------------------------------------
+
 export const getDonorProfile = async () => {
   const response = await api.get<DonorProfile>('/api/donors/me')
   return response.data
@@ -112,27 +169,61 @@ export const updateDonorProfile = async (data: Partial<DonorProfileInput>) => {
 export const updateDonorAvailability = async (is_available: boolean) => {
   const response = await api.patch<DonorProfile>(
     '/api/donors/me/availability',
-    { is_available },
+    { is_available }
   )
   return response.data
 }
 
-// Nearby donors
-export const getNearbyDonors = async (params: {
-  city: string
-  latitude: number
-  longitude: number
+// --------------------------------------------------
+// NEARBY DONOR DISCOVERY API
+// --------------------------------------------------
+
+export interface NearbyDonorParams {
+  city?: string
+  latitude?: number
+  longitude?: number
   radius_km?: number
-  blood_group?: BloodGroup
+  blood_group?: BloodGroup | ''
   locality?: string
-}) => {
+  compatible_only?: boolean
+}
+
+export const getNearbyDonors = async (
+  params: NearbyDonorParams
+): Promise<NearbyDonor[]> => {
   const response = await api.get<NearbyDonor[]>('/api/donors/nearby', {
+    params: {
+      ...params,
+      blood_group: params.blood_group ? params.blood_group : undefined,
+    },
+  })
+  return response.data
+}
+
+// --------------------------------------------------
+// NEARBY BLOOD BANKS API
+// --------------------------------------------------
+
+export interface NearbyBloodBankParams {
+  latitude?: number
+  longitude?: number
+  radius_km?: number
+  city?: string
+}
+
+export const getNearbyBloodBanks = async (
+  params: NearbyBloodBankParams
+): Promise<BloodBank[]> => {
+  const response = await api.get<BloodBank[]>('/api/blood-banks/nearby', {
     params,
   })
   return response.data
 }
 
-// Blood requests
+// --------------------------------------------------
+// BLOOD REQUEST API
+// --------------------------------------------------
+
 export const getMyRequests = async () => {
   const response = await api.get<BloodRequest[]>('/api/requests/my')
   return response.data
@@ -142,9 +233,7 @@ export const getOpenRequests = async (params?: {
   city?: string
   blood_group?: BloodGroup
 }) => {
-  const response = await api.get<BloodRequest[]>('/api/requests', {
-    params,
-  })
+  const response = await api.get<BloodRequest[]>('/api/requests', { params })
   return response.data
 }
 
@@ -153,22 +242,31 @@ export const createBloodRequest = async (data: BloodRequestInput) => {
   return response.data
 }
 
-// Notifications
+export const updateBloodRequestStatus = async (
+  requestId: number,
+  status: 'matched' | 'fulfilled' | 'cancelled'
+) => {
+  const response = await api.patch<BloodRequest>(`/api/requests/${requestId}/status`, { status })
+  return response.data
+}
+
+// --------------------------------------------------
+// NOTIFICATION API
+// --------------------------------------------------
+
 export const getNotifications = async () => {
   const response = await api.get<BloodNotification[]>('/api/notifications')
   return response.data
 }
 
 export const getUnreadCount = async () => {
-  const response = await api.get<UnreadCount>(
-    '/api/notifications/unread-count',
-  )
+  const response = await api.get<UnreadCount>('/api/notifications/unread-count')
   return response.data
 }
 
 export const markNotificationRead = async (notificationId: number) => {
   const response = await api.patch(
-    `/api/notifications/${notificationId}/read`,
+    `/api/notifications/${notificationId}/read`
   )
   return response.data
 }

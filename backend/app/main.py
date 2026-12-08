@@ -1,45 +1,302 @@
-
+import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text, inspect
 
 from app.core.config import settings
-from app.db.database import create_tables
+from app.db.database import create_tables, SessionLocal, engine
 
 from app.api.auth import router as auth_router
 from app.api.donors import router as donors_router
 from app.api.blood_requests import router as requests_router
 from app.api.notifications import router as notifications_router
+from app.api.blood_banks import router as blood_banks_router
+from app.api.wbc import router as wbc_router
+from app.api.lifecycle import router as lifecycle_router
+from app.api.analytics import router as analytics_router
+from app.api.admin import router as admin_router
 
+from app.core.rate_limiter import RateLimiterMiddleware
+from app.core.logging_middleware import StructuredLoggingMiddleware
+
+from app.models.donor_profile import DonorProfile
+from app.services.location_service import geocode_location
+from app.services.lifecycle_service import get_or_create_deferral_policy
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="BloodLife API",
-    description="Community Blood Donor Registry and Emergency Request System",
+    description="Community Blood Donor Registry, Emergency Request System, Donation Lifecycle, and Health Platform",
     version="1.0.0"
 )
 
+raw_frontend_urls = [u.strip().rstrip("/") for u in (settings.FRONTEND_URL or "").split(",") if u.strip()]
+allowed_origins = list(dict.fromkeys([
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    *raw_frontend_urls,
+]))
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        settings.FRONTEND_URL
-    ],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+app.add_middleware(RateLimiterMiddleware)
+app.add_middleware(StructuredLoggingMiddleware)
 
 # Register API routes
 app.include_router(auth_router)
 app.include_router(donors_router)
 app.include_router(requests_router)
 app.include_router(notifications_router)
+app.include_router(blood_banks_router)
+app.include_router(wbc_router)
+app.include_router(lifecycle_router)
+app.include_router(analytics_router)
+app.include_router(admin_router)
+
+
+def migrate_database_schema():
+    """Safely apply non-destructive column additions for SQLite and PostgreSQL databases."""
+    if engine is None:
+        return
+    dialect = engine.dialect.name
+    try:
+        if dialect != "sqlite":
+            # PostgreSQL / Neon safe idempotent column additions
+            insp = inspect(engine)
+            with engine.connect() as conn:
+                if insp.has_table("blood_requests"):
+                    br_cols = {c["name"] for c in insp.get_columns("blood_requests")}
+                    if "units_fulfilled" not in br_cols:
+                        conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS units_fulfilled INTEGER NOT NULL DEFAULT 0"))
+                    if "patient_name" not in br_cols:
+                        conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS patient_name VARCHAR(120)"))
+                    if "required_date" not in br_cols:
+                        conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS required_date DATE"))
+                    if "contact_phone" not in br_cols:
+                        conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS contact_phone VARCHAR(30)"))
+                if insp.has_table("users"):
+                    u_cols = {c["name"] for c in insp.get_columns("users")}
+                    for col_def in [
+                        ("is_verified", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                        ("verification_token", "VARCHAR(255)"),
+                        ("verification_token_expires_at", "TIMESTAMPTZ"),
+                        ("verification_sent_at", "TIMESTAMPTZ"),
+                        ("reset_token", "VARCHAR(255)"),
+                        ("reset_token_expires_at", "TIMESTAMPTZ"),
+                    ]:
+                        if col_def[0] not in u_cols:
+                            conn.execute(text(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {col_def[0]} {col_def[1]}"))
+                if insp.has_table("donation_participations"):
+                    p_cols = {c["name"] for c in insp.get_columns("donation_participations")}
+                    for col_name, col_type in [
+                        ("requester_user_id", "INTEGER"),
+                        ("requester_confirmation_status", "VARCHAR(30)"),
+                        ("requester_confirmed_at", "TIMESTAMPTZ"),
+                        ("requester_confirmed_date", "DATE"),
+                        ("requester_confirmed_units", "INTEGER"),
+                        ("requester_rejection_reason", "VARCHAR(500)"),
+                        ("requester_notes", "VARCHAR(500)"),
+                        ("admin_user_id", "INTEGER"),
+                        ("admin_decision", "VARCHAR(30)"),
+                        ("admin_decision_at", "TIMESTAMPTZ"),
+                        ("admin_notes", "VARCHAR(500)"),
+                        ("clarification_requested_at", "TIMESTAMPTZ"),
+                        ("clarification_notes", "VARCHAR(500)"),
+                    ]:
+                        if col_name not in p_cols:
+                            conn.execute(text(f"ALTER TABLE donation_participations ADD COLUMN IF NOT EXISTS {col_name} {col_type}"))
+                if insp.has_table("certificates"):
+                    c_cols = {c["name"] for c in insp.get_columns("certificates")}
+                    for col_name, col_type in [
+                        ("status", "VARCHAR(20) NOT NULL DEFAULT 'ISSUED'"),
+                        ("units_donated", "INTEGER NOT NULL DEFAULT 1"),
+                        ("revoked_at", "TIMESTAMPTZ"),
+                        ("revoked_by_user_id", "INTEGER"),
+                        ("revocation_reason", "VARCHAR(500)"),
+                    ]:
+                        if col_name not in c_cols:
+                            conn.execute(text(f"ALTER TABLE certificates ADD COLUMN IF NOT EXISTS {col_name} {col_type}"))
+                conn.commit()
+            return
+
+        with engine.connect() as conn:
+            # Blood requests: units_fulfilled, patient_name, required_date, contact_phone
+            res = conn.execute(text("PRAGMA table_info(blood_requests)")).fetchall()
+            cols = [r[1] for r in res]
+            if "units_fulfilled" not in cols:
+                conn.execute(text("ALTER TABLE blood_requests ADD COLUMN units_fulfilled INTEGER NOT NULL DEFAULT 0"))
+            if "patient_name" not in cols:
+                conn.execute(text("ALTER TABLE blood_requests ADD COLUMN patient_name VARCHAR(120)"))
+            if "required_date" not in cols:
+                conn.execute(text("ALTER TABLE blood_requests ADD COLUMN required_date DATE"))
+            if "contact_phone" not in cols:
+                conn.execute(text("ALTER TABLE blood_requests ADD COLUMN contact_phone VARCHAR(30)"))
+
+            # Users table: is_verified, verification_token, reset_token, reset_token_expires_at
+            res_user = conn.execute(text("PRAGMA table_info(users)")).fetchall()
+            user_cols = [r[1] for r in res_user]
+            if "is_verified" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN is_verified BOOLEAN NOT NULL DEFAULT 0"))
+            if "verification_token" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN verification_token VARCHAR(255)"))
+            if "verification_token_expires_at" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN verification_token_expires_at DATETIME"))
+            if "verification_sent_at" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN verification_sent_at DATETIME"))
+            if "reset_token" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN reset_token VARCHAR(255)"))
+            if "reset_token_expires_at" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN reset_token_expires_at DATETIME"))
+
+            # Donation Participations table: check if REQUESTER_CONFIRMED is in table constraint
+            res_part = conn.execute(text("PRAGMA table_info(donation_participations)")).fetchall()
+            part_cols = [r[1] for r in res_part] if res_part else []
+            if part_cols:
+                ddl_row = conn.execute(text("SELECT sql FROM sqlite_master WHERE type='table' AND name='donation_participations'")).fetchone()
+                ddl = ddl_row[0] if ddl_row else ""
+                if "REQUESTER_CONFIRMED" not in ddl:
+                    conn.execute(text("PRAGMA foreign_keys=OFF"))
+                    conn.execute(text("""
+                        CREATE TABLE donation_participations_v2 (
+                            id INTEGER NOT NULL PRIMARY KEY,
+                            request_id INTEGER NOT NULL,
+                            donor_id INTEGER NOT NULL,
+                            donor_user_id INTEGER NOT NULL,
+                            status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+                            accepted_at DATETIME,
+                            declined_at DATETIME,
+                            donation_reported_at DATETIME,
+                            donation_date DATE,
+                            units_donated INTEGER NOT NULL DEFAULT 1,
+                            hospital_name VARCHAR(200),
+                            hospital_location VARCHAR(200),
+                            proof_reference VARCHAR(200),
+                            donor_notes VARCHAR(500),
+                            requester_user_id INTEGER,
+                            requester_confirmation_status VARCHAR(30),
+                            requester_confirmed_at DATETIME,
+                            requester_confirmed_date DATE,
+                            requester_confirmed_units INTEGER,
+                            requester_rejection_reason VARCHAR(500),
+                            requester_notes VARCHAR(500),
+                            admin_user_id INTEGER,
+                            admin_decision VARCHAR(30),
+                            admin_decision_at DATETIME,
+                            admin_notes VARCHAR(500),
+                            clarification_requested_at DATETIME,
+                            clarification_notes VARCHAR(500),
+                            verified_at DATETIME,
+                            completed_at DATETIME,
+                            cancelled_at DATETIME,
+                            created_at DATETIME NOT NULL,
+                            updated_at DATETIME NOT NULL,
+                            CONSTRAINT check_participation_status CHECK (status IN ('PENDING', 'ACCEPTED', 'DECLINED', 'DONATION_REPORTED', 'REQUESTER_CONFIRMED', 'REQUESTER_REJECTED', 'VERIFICATION_PENDING', 'ADMIN_APPROVED', 'ADMIN_REJECTED', 'CLARIFICATION_REQUIRED', 'COMPLETED', 'CANCELLED', 'CERTIFICATE_ISSUED', 'CERTIFICATE_REVOKED')),
+                            CONSTRAINT uq_request_donor_participation UNIQUE (request_id, donor_id),
+                            FOREIGN KEY(request_id) REFERENCES blood_requests (id) ON DELETE CASCADE,
+                            FOREIGN KEY(donor_id) REFERENCES donor_profiles (id) ON DELETE CASCADE,
+                            FOREIGN KEY(donor_user_id) REFERENCES users (id) ON DELETE CASCADE
+                        )
+                    """))
+                    common_cols = [c for c in part_cols if c in [
+                        "id", "request_id", "donor_id", "donor_user_id", "status",
+                        "accepted_at", "declined_at", "donation_reported_at", "donation_date",
+                        "units_donated", "hospital_name", "hospital_location", "proof_reference",
+                        "donor_notes", "verified_at", "completed_at", "cancelled_at",
+                        "created_at", "updated_at"
+                    ]]
+                    cols_str = ", ".join(common_cols)
+                    conn.execute(text(f"INSERT INTO donation_participations_v2 ({cols_str}) SELECT {cols_str} FROM donation_participations"))
+                    conn.execute(text("DROP TABLE donation_participations"))
+                    conn.execute(text("ALTER TABLE donation_participations_v2 RENAME TO donation_participations"))
+                    conn.execute(text("PRAGMA foreign_keys=ON"))
+                else:
+                    missing = [
+                        ("requester_user_id", "INTEGER"),
+                        ("requester_confirmation_status", "VARCHAR(30)"),
+                        ("requester_confirmed_at", "DATETIME"),
+                        ("requester_confirmed_date", "DATE"),
+                        ("requester_confirmed_units", "INTEGER"),
+                        ("requester_rejection_reason", "VARCHAR(500)"),
+                        ("requester_notes", "VARCHAR(500)"),
+                        ("admin_user_id", "INTEGER"),
+                        ("admin_decision", "VARCHAR(30)"),
+                        ("admin_decision_at", "DATETIME"),
+                        ("admin_notes", "VARCHAR(500)"),
+                        ("clarification_requested_at", "DATETIME"),
+                        ("clarification_notes", "VARCHAR(500)"),
+                    ]
+                    for col_name, col_type in missing:
+                        if col_name not in part_cols:
+                            conn.execute(text(f"ALTER TABLE donation_participations ADD COLUMN {col_name} {col_type}"))
+
+            # Certificates table: status, units_donated, revoked_at, revoked_by_user_id, revocation_reason
+            res_cert = conn.execute(text("PRAGMA table_info(certificates)")).fetchall()
+            cert_cols = [r[1] for r in res_cert] if res_cert else []
+            if cert_cols:
+                if "status" not in cert_cols:
+                    conn.execute(text("ALTER TABLE certificates ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'ISSUED'"))
+                if "units_donated" not in cert_cols:
+                    conn.execute(text("ALTER TABLE certificates ADD COLUMN units_donated INTEGER NOT NULL DEFAULT 1"))
+                if "revoked_at" not in cert_cols:
+                    conn.execute(text("ALTER TABLE certificates ADD COLUMN revoked_at DATETIME"))
+                if "revoked_by_user_id" not in cert_cols:
+                    conn.execute(text("ALTER TABLE certificates ADD COLUMN revoked_by_user_id INTEGER"))
+                if "revocation_reason" not in cert_cols:
+                    conn.execute(text("ALTER TABLE certificates ADD COLUMN revocation_reason VARCHAR(500)"))
+
+            conn.commit()
+    except Exception as exc:
+        logger.warning(f"Schema migration skipped or failed: {exc}")
+
+# Apply schema migrations automatically
+migrate_database_schema()
+
+
+def heal_existing_donor_coordinates():
+    """
+    Ensure existing registered donors with missing coordinates are geocoded
+    so they appear in nearby donor discovery.
+    """
+    if SessionLocal is None:
+        return
+
+    db = SessionLocal()
+    try:
+        donors_without_coords = db.query(DonorProfile).filter(
+            (DonorProfile.latitude.is_(None)) | (DonorProfile.longitude.is_(None))
+        ).all()
+
+        for donor in donors_without_coords:
+            if donor.city:
+                coords = geocode_location(donor.city, donor.locality)
+                if coords:
+                    donor.latitude = coords[0]
+                    donor.longitude = coords[1]
+
+        db.commit()
+
+        # Initialize deferral policy default if needed
+        get_or_create_deferral_policy(db)
+    except Exception as exc:
+        db.rollback()
+        logger.warning(f"Could not backfill legacy donor coordinates: {exc}")
+    finally:
+        db.close()
 
 
 @app.on_event("startup")
 def startup_event():
+    settings.validate_production_security()
     create_tables()
+    migrate_database_schema()
+    heal_existing_donor_coordinates()
 
 
 @app.get("/")

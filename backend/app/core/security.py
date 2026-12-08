@@ -1,4 +1,5 @@
 
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from jose import jwt
@@ -13,6 +14,25 @@ ALGORITHM = "HS256"
 
 # Argon2 password hashing
 password_hasher = PasswordHasher()
+
+# In-memory revoked token set (for real logout)
+_revoked_tokens: set[str] = set()
+
+
+def revoke_token(token: str) -> None:
+    """Add a token to the revoked tokens blacklist."""
+    _revoked_tokens.add(token)
+
+
+def is_token_revoked(token: str) -> bool:
+    """Check if token is in the revocation blacklist."""
+    return token in _revoked_tokens
+
+
+def generate_secure_token(nbytes: int = 32) -> str:
+    """Generate a cryptographically secure random URL-safe token."""
+    return secrets.token_urlsafe(nbytes)
+
 
 
 def hash_password(password: str) -> str:
@@ -46,13 +66,16 @@ def create_access_token(
         else settings.ACCESS_TOKEN_EXPIRE_MINUTES
     )
 
-    expire = datetime.now(timezone.utc) + timedelta(
+    now = datetime.now(timezone.utc)
+    expire = now + timedelta(
         minutes=duration
     )
 
     payload = {
         "sub": str(user_id),
-        "exp": expire
+        "exp": expire,
+        "iat": now,
+        "jti": secrets.token_hex(16)
     }
 
     return jwt.encode(
