@@ -1014,16 +1014,20 @@ def admin_process_donation_decision(
             db.add(certificate)
             db.flush()
 
-            # Generate PDF file
-            frontend_base = settings.FRONTEND_URL or "http://localhost:5173"
+            # Generate PDF file (cache locally if writable; production downloads also stream dynamically)
+            frontend_base = settings.primary_frontend_url
             verify_url = f"{frontend_base}/verify-certificate/{verification_code}"
             pdf_bytes = generate_certificate_pdf(certificate, verify_url)
 
             file_path = os.path.join(CERT_DIR, f"{cert_number}.pdf")
-            with open(file_path, "wb") as f:
-                f.write(pdf_bytes)
-
-            certificate.pdf_path = file_path
+            try:
+                os.makedirs(CERT_DIR, exist_ok=True)
+                with open(file_path, "wb") as f:
+                    f.write(pdf_bytes)
+                certificate.pdf_path = file_path
+            except OSError as fs_err:
+                logger.warning(f"Could not cache PDF on local disk (using dynamic streaming): {fs_err}")
+                certificate.pdf_path = None
 
         # Update Donor Profile last donation date & availability (clinical deferral)
         if donor_profile:

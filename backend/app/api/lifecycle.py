@@ -31,6 +31,8 @@ from app.schemas.donation_lifecycle import (
     RequestSummary,
     ContactExchangeResponse
 )
+from app.core.config import settings
+from app.services.certificate_service import generate_certificate_pdf
 from app.services.lifecycle_service import (
     ACTIVE_CONTACT_EXCHANGE_STATUSES,
     donor_accept_request,
@@ -595,16 +597,22 @@ def download_certificate_pdf(
             detail="This certificate has been revoked and can no longer be downloaded."
         )
 
-    if not cert.pdf_path or not os.path.exists(cert.pdf_path):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Certificate PDF file is missing or not generated"
+    if cert.pdf_path and os.path.exists(cert.pdf_path):
+        return FileResponse(
+            cert.pdf_path,
+            media_type="application/pdf",
+            filename=f"BloodLife-Certificate-{cert.certificate_number}.pdf"
         )
 
-    return FileResponse(
-        cert.pdf_path,
+    # Stateless production fallback: regenerate PDF dynamically from DB record
+    verify_url = f"{settings.primary_frontend_url}/verify-certificate/{cert.verification_code}"
+    pdf_bytes = generate_certificate_pdf(cert, verify_url)
+    return Response(
+        content=pdf_bytes,
         media_type="application/pdf",
-        filename=f"BloodLife-Certificate-{cert.certificate_number}.pdf"
+        headers={
+            "Content-Disposition": f'attachment; filename="BloodLife-Certificate-{cert.certificate_number}.pdf"'
+        }
     )
 
 

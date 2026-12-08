@@ -331,6 +331,24 @@ def test_complete_two_stage_approval_and_verification():
         unauth_dl = client.get(f"/api/lifecycle/certificates/{cert_id}/download", headers=unrel_h)
         assert unauth_dl.status_code == 403
 
+        # Stateless cloud fallback: delete local PDF cache and confirm /download regenerates from DB
+        db = SessionLocal()
+        c_row = db.query(Certificate).filter(Certificate.id == cert_id).first()
+        if c_row and c_row.pdf_path and os.path.exists(c_row.pdf_path):
+            os.remove(c_row.pdf_path)
+        db.close()
+
+        stateless_dl = client.get(f"/api/lifecycle/certificates/{cert_id}/download", headers=donor_h)
+        assert stateless_dl.status_code == 200
+        assert stateless_dl.headers["content-type"] == "application/pdf"
+        assert len(stateless_dl.content) > 500
+
+        # Health endpoint verifies DB connectivity
+        health_res = client.get("/api/health")
+        assert health_res.status_code == 200
+        assert health_res.json()["ok"] is True
+        assert health_res.json()["database"] == "connected"
+
         # -----------------------------------------------------------------
         # REQUIREMENT 14: PUBLIC VERIFICATION ENDPOINT
         # -----------------------------------------------------------------

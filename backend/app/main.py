@@ -32,10 +32,12 @@ app = FastAPI(
 )
 
 raw_frontend_urls = [u.strip().rstrip("/") for u in (settings.FRONTEND_URL or "").split(",") if u.strip()]
+raw_extra_origins = [u.strip().rstrip("/") for u in (settings.ALLOWED_ORIGINS or "").split(",") if u.strip()]
 allowed_origins = list(dict.fromkeys([
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     *raw_frontend_urls,
+    *raw_extra_origins,
 ]))
 
 app.add_middleware(
@@ -309,8 +311,23 @@ def root():
 
 @app.get("/api/health")
 def health_check():
+    db_status = "unconfigured"
+    db_dialect = None
+    if engine is not None:
+        db_dialect = engine.dialect.name
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            db_status = "connected"
+        except Exception as exc:
+            logger.error(f"Health check DB error: {type(exc).__name__}")
+            db_status = "error"
+
     return {
-        "ok": True,
+        "ok": db_status == "connected",
         "service": "BloodLife API",
-        "version": "1.0.0"
+        "version": "1.0.0",
+        "environment": settings.ENVIRONMENT,
+        "database": db_status,
+        "dialect": db_dialect,
     }

@@ -9,12 +9,7 @@ argon2-cffi
 python-multipart
 email-validator
 httpx
-pandas
-numpy
-scikit-learn
-pdfplumber
 pillow
-pytesseract
 psycopg[binary]
 reportlab
 qrcode

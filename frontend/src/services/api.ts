@@ -1,10 +1,17 @@
 import axios from 'axios'
 
+const configuredApiUrl = (
+  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '')
+).replace(/\/+$/, '')
+
+if (import.meta.env.PROD && !configuredApiUrl) {
+  console.error('Missing VITE_API_BASE_URL environment variable for production API requests.')
+}
+
 const api = axios.create({
-  baseURL:
-    import.meta.env.VITE_API_BASE_URL ||
-    import.meta.env.VITE_API_URL ||
-    'http://127.0.0.1:8000',
+  baseURL: configuredApiUrl,
   headers: {
     'Content-Type': 'application/json',
   },

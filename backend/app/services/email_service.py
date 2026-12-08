@@ -23,7 +23,7 @@ def send_verification_email(
     In development, writes the email to a local dev outbox for inspection and local link clicking.
     NEVER logs passwords or verification tokens.
     """
-    verify_url = f"{settings.FRONTEND_URL}/verify-email?token={token}"
+    verify_url = f"{settings.primary_frontend_url}/verify-email?token={token}"
     subject = "Verify your BloodLife account"
 
     # Plain text alternative
@@ -36,7 +36,7 @@ def send_verification_email(
         f"If you did not create a BloodLife account, you can safely ignore this email.\n\n"
         f"Warm regards,\n"
         f"The BloodLife Team\n"
-        f"{settings.FRONTEND_URL}\n"
+        f"{settings.primary_frontend_url}\n"
     )
 
     # Professional responsive Light Mode HTML email template
@@ -161,7 +161,12 @@ def send_verification_email(
             else:
                 return {"delivered": False, "error": "SMTP delivery failure"}
 
-    # 2. Development Secure Outbox
+    # 2. Production without SMTP configured: do not write local files
+    if settings.ENVIRONMENT.lower() == "production":
+        logger.warning("SMTP credentials are not configured in production; verification email not dispatched.")
+        return {"delivered": False, "mode": "smtp_unconfigured"}
+
+    # 3. Development Secure Outbox
     DEV_OUTBOX_DIR.mkdir(parents=True, exist_ok=True)
     clean_prefix = "".join(c for c in to_email.split("@")[0] if c.isalnum() or c in ("-", "_"))
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
