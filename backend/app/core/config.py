@@ -1,6 +1,7 @@
 
 import warnings
 from pathlib import Path
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -39,6 +40,13 @@ class Settings(BaseSettings):
         env_file=(str(_BASE_DIR / ".env"), ".env"),
         extra="ignore"
     )
+
+    @field_validator("ENVIRONMENT", "DATABASE_URL", "FRONTEND_URL", "ALLOWED_ORIGINS", "SECRET_KEY", mode="before")
+    @classmethod
+    def _strip_string_env_vars(cls, value):
+        if isinstance(value, str):
+            return value.strip()
+        return value
 
     @property
     def primary_frontend_url(self) -> str:
