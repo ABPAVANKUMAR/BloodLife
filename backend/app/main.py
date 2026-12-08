@@ -1,4 +1,6 @@
 import logging
+import os
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text, inspect
@@ -24,11 +26,30 @@ from app.services.location_service import geocode_location
 from app.services.lifecycle_service import get_or_create_deferral_policy
 
 logger = logging.getLogger(__name__)
+_initialized = False
+
+
+def startup_event():
+    global _initialized
+    settings.validate_production_security()
+    if engine is not None:
+        create_tables()
+        migrate_database_schema()
+        heal_existing_donor_coordinates()
+    _initialized = True
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    startup_event()
+    yield
+
 
 app = FastAPI(
     title="BloodLife API",
     description="Community Blood Donor Registry, Emergency Request System, Donation Lifecycle, and Health Platform",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan
 )
 
 raw_frontend_urls = [u.strip().rstrip("/") for u in (settings.FRONTEND_URL or "").split(",") if u.strip()]
@@ -271,9 +292,14 @@ def heal_existing_donor_coordinates():
 
     db = SessionLocal()
     try:
-        donors_without_coords = db.query(DonorProfile).filter(
-            (DonorProfile.latitude.is_(None)) | (DonorProfile.longitude.is_(None))
-        ).all()
+        # Cap synchronous geocoding on serverless cold starts to avoid timeouts
+        limit = 5 if os.environ.get("VERCEL") else 100
+        donors_without_coords = (
+            db.query(DonorProfile)
+            .filter((DonorProfile.latitude.is_(None)) | (DonorProfile.longitude.is_(None)))
+            .limit(limit)
+            .all()
+        )
 
         for donor in donors_without_coords:
             if donor.city:
@@ -293,12 +319,12 @@ def heal_existing_donor_coordinates():
         db.close()
 
 
-@app.on_event("startup")
-def startup_event():
-    settings.validate_production_security()
-    create_tables()
-    migrate_database_schema()
-    heal_existing_donor_coordinates()
+# Ensure DB schema and tables are initialized even if serverless runtime bypasses ASGI lifespan
+if os.environ.get("VERCEL") and not _initialized:
+    try:
+        startup_event()
+    except Exception as exc:
+        logger.warning(f"Serverless eager initialization warning: {exc}")
 
 
 @app.get("/")

@@ -1,6 +1,8 @@
 
+import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
+from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 
@@ -47,10 +49,20 @@ if settings.DATABASE_URL:
             abs_db = (backend_dir / rel_file).resolve()
             database_url = f"sqlite:///{abs_db.as_posix()}"
 
+    engine_kwargs = {
+        "connect_args": connect_args,
+        "pool_pre_ping": True,
+    }
+    if not database_url.startswith("sqlite"):
+        if os.environ.get("VERCEL"):
+            # Serverless Functions: avoid stale pooled connections across frozen Lambdas
+            engine_kwargs["poolclass"] = NullPool
+        else:
+            engine_kwargs["pool_recycle"] = 300
+
     engine = create_engine(
         database_url,
-        connect_args=connect_args,
-        pool_pre_ping=True
+        **engine_kwargs
     )
 
     SessionLocal = sessionmaker(

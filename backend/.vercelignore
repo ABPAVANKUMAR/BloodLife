@@ -1,0 +1,15 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite3
+*.log
+.env
+.env.*
+!.env.example
+.pytest_cache/
+backups/
+dev_outbox/
+generated_certificates/
+tests/

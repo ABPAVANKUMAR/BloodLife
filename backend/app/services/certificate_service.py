@@ -1,5 +1,6 @@
 import io
 import os
+import tempfile
 import uuid
 import qrcode
 from datetime import datetime, timezone
@@ -12,8 +13,10 @@ from reportlab.lib.units import inch
 
 from app.models.certificate import Certificate
 
-CERT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "generated_certificates"))
-os.makedirs(CERT_DIR, exist_ok=True)
+if os.environ.get("VERCEL"):
+    CERT_DIR = os.path.join(tempfile.gettempdir(), "bloodlife_certificates")
+else:
+    CERT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "generated_certificates"))
 
 
 def generate_unique_certificate_number() -> str:
