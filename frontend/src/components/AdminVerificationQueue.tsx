@@ -31,6 +31,7 @@ import {
   type AdminRequestItem,
   type AuditLogEntry,
 } from '../services/lifecycle'
+import AdminAccountReviewCenter from './AdminAccountReviewCenter'
 
 export default function AdminVerificationQueue() {
   const [items, setItems] = useState<AdminDonationQueueItem[]>([])
@@ -255,6 +256,8 @@ export default function AdminVerificationQueue() {
           </button>
         </div>
       </div>
+
+      <AdminAccountReviewCenter />
 
       {/* ADMIN PLATFORM OVERVIEW METRICS */}
       {overview && (

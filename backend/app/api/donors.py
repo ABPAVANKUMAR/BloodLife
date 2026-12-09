@@ -19,7 +19,7 @@ from app.schemas.donor import (
     NearbyDonorResponse
 )
 
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_verified_user
 from app.services.location_service import (
     calculate_distance_km,
     geocode_location
@@ -60,7 +60,7 @@ def serialize_donor_profile(profile: DonorProfile, user: User) -> DonorProfileRe
 def create_donor_profile(
     profile_data: DonorProfileCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     require_donor(current_user)
 
@@ -115,7 +115,7 @@ def create_donor_profile(
 )
 def get_my_donor_profile(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     require_donor(current_user)
 
@@ -155,7 +155,7 @@ def get_my_donor_profile(
 def update_donor_profile(
     profile_data: DonorProfileUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     require_donor(current_user)
 
@@ -218,7 +218,7 @@ def update_donor_profile(
 def update_donor_availability(
     availability_data: AvailabilityUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     require_donor(current_user)
 
@@ -262,7 +262,7 @@ def find_nearby_donors(
     locality: str | None = Query(default=None),
     compatible_only: bool = Query(default=False),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     valid_blood_groups = {
         "A+", "A-", "B+", "B-",

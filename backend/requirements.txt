@@ -8,6 +8,7 @@ python-jose[cryptography]
 argon2-cffi
 python-multipart
 email-validator
+dnspython
 httpx
 pillow
 psycopg[binary]

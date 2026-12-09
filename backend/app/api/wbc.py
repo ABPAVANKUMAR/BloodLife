@@ -5,7 +5,7 @@ from app.db.database import get_db
 from app.models.user import User
 from app.models.wbc_record import WBCRecord
 from app.schemas.wbc import WBCRecordCreate, WBCRecordResponse
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_verified_user
 
 
 router = APIRouter(
@@ -20,7 +20,7 @@ router = APIRouter(
 )
 def get_my_wbc_records(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Retrieve all verified laboratory WBC results entered by the authenticated user.
@@ -42,7 +42,7 @@ def get_my_wbc_records(
 def create_wbc_record(
     record_data: WBCRecordCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Store an actual user-entered WBC laboratory test result.
@@ -70,7 +70,7 @@ def create_wbc_record(
 def delete_wbc_record(
     record_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Delete a specific WBC laboratory record belonging to the authenticated user.

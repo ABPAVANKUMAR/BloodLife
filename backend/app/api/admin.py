@@ -1,7 +1,8 @@
-from datetime import datetime, timezone
-from typing import List, Optional
+from datetime import datetime, timedelta, timezone
+import json
+from typing import List, Optional, Literal
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db, engine
@@ -11,7 +12,14 @@ from app.models.blood_request import BloodRequest
 from app.models.donation_participation import DonationParticipation
 from app.models.donation_record import DonationRecord
 from app.models.certificate import Certificate
+from app.models.account_audit_log import AccountAuditLog
 from app.core.dependencies import get_current_user
+from app.core.security import generate_secure_token
+from app.services.account_risk_service import update_user_risk, verification_token_hash
+from app.services.email_service import (
+    send_account_status_notification,
+    send_verification_email,
+)
 from app.scripts.backup_db import perform_database_backup
 from app.schemas.donation_lifecycle import (
     AdminDonationQueueItem,
@@ -32,10 +40,259 @@ class AdminRequestModerateInput(BaseModel):
     action: str = Field(pattern="^(cancel|reopen)$")
     reason: str = Field(min_length=3, max_length=300)
 
+
+class AccountReviewDecisionInput(BaseModel):
+    action: Literal[
+        "request_verification", "approve", "reject", "suspend", "restore",
+        "confirm_fraud", "confirm_violation",
+    ]
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def require_nonblank_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("A meaningful reason is required.")
+        return normalized
+
+
 router = APIRouter(
     prefix="/api/admin",
     tags=["Administration"]
 )
+
+
+def require_admin(user: User) -> None:
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required.",
+        )
+
+
+@router.get("/accounts/review-summary")
+def get_account_review_summary(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_admin(current_user)
+    accounts = db.query(User).filter(User.role.in_(["donor", "requester"]))
+    users = accounts.all()
+    domains = set()
+    disposable_count = 0
+    for user in users:
+        domain = user.email.rsplit("@", 1)[-1].lower()
+        try:
+            signals = json.loads(user.risk_signals or "[]")
+        except (TypeError, json.JSONDecodeError):
+            signals = []
+        if "disposable_email_domain" in signals:
+            disposable_count += 1
+            domains.add(domain)
+        if any(
+            signal in signals
+            for signal in (
+                "unusual_email_domain_pattern",
+                "email_domain_not_configured_for_delivery",
+            )
+        ):
+            domains.add(domain)
+
+    return {
+        "verified_accounts": accounts.filter(User.is_verified.is_(True)).count(),
+        "unverified_accounts": accounts.filter(User.is_verified.is_(False)).count(),
+        "under_review": accounts.filter(User.review_status == "UNDER_ADMIN_REVIEW").count(),
+        "suspicious_email_domains": sorted(domains),
+        "disposable_email_registrations": disposable_count,
+        "repeated_failed_verification_attempts": accounts.filter(
+            User.verification_failed_attempts >= 3
+        ).count(),
+        "flagged_donor_accounts": accounts.filter(
+            User.role == "donor",
+            (User.risk_score >= 20) | (User.review_status == "UNDER_ADMIN_REVIEW"),
+        ).count(),
+        "flagged_requester_accounts": accounts.filter(
+            User.role == "requester",
+            (User.risk_score >= 20) | (User.review_status == "UNDER_ADMIN_REVIEW"),
+        ).count(),
+        "confirmed_fraudulent_accounts": accounts.filter(
+            User.fraudulent_request_count > 0
+        ).count(),
+        "suspended_accounts": accounts.filter(
+            (User.review_status == "SUSPENDED") | (User.is_active.is_(False))
+        ).count(),
+    }
+
+
+@router.get("/accounts/review-queue")
+def get_account_review_queue(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_admin(current_user)
+    users = (
+        db.query(User)
+        .filter(User.role.in_(["donor", "requester"]))
+        .order_by(User.risk_score.desc(), User.created_at.desc())
+        .limit(250)
+        .all()
+    )
+    return [
+        {
+            "id": user.id,
+            "full_name": user.full_name,
+            "email": user.email,
+            "role": user.role,
+            "is_active": user.is_active,
+            "is_verified": user.is_verified,
+            "email_verification_status": user.email_verification_status,
+            "email_verified_at": user.email_verified_at,
+            "risk_score": user.risk_score,
+            "risk_level": user.risk_level,
+            "risk_signals": json.loads(user.risk_signals or "[]"),
+            "review_status": user.review_status,
+            "flagged_reason": user.flagged_reason,
+            "verification_failed_attempts": user.verification_failed_attempts,
+            "created_at": user.created_at,
+            "account_reviewed_at": user.account_reviewed_at,
+        }
+        for user in users
+    ]
+
+
+@router.post("/accounts/{user_id}/review")
+def review_account(
+    user_id: int,
+    data: AccountReviewDecisionInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_admin(current_user)
+    user = db.query(User).filter(
+        User.id == user_id,
+        User.role.in_(["donor", "requester"]),
+    ).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+
+    now = datetime.now(timezone.utc)
+    action = data.action
+    if action == "request_verification":
+        if user.is_verified:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This account's email is already verified.",
+            )
+        token = generate_secure_token()
+        user.verification_token = verification_token_hash(token)
+        user.verification_token_expires_at = now + timedelta(hours=1)
+        user.verification_sent_at = now
+        window_started_at = user.verification_resend_window_started_at
+        if window_started_at and window_started_at.tzinfo is None:
+            window_started_at = window_started_at.replace(tzinfo=timezone.utc)
+        if not window_started_at or (now - window_started_at).total_seconds() >= 86400:
+            user.verification_resend_window_started_at = now
+            user.verification_resend_count = 0
+        if (user.verification_resend_count or 0) >= 5:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Daily verification email limit reached for this account.",
+            )
+        user.verification_resend_count = (user.verification_resend_count or 0) + 1
+    elif action == "approve":
+        user.review_status = "APPROVED"
+        user.is_active = True
+        user.account_reviewed_at = now
+        user.flagged_reason = None
+        update_user_risk(user)
+    elif action == "reject":
+        user.review_status = "REJECTED"
+        user.is_active = False
+        user.account_reviewed_at = now
+        user.flagged_reason = data.reason.strip()
+    elif action == "suspend":
+        user.review_status = "SUSPENDED"
+        user.risk_level = "SUSPENDED"
+        user.is_active = False
+        user.account_reviewed_at = now
+        user.flagged_reason = data.reason.strip()
+    elif action == "confirm_fraud":
+        user.fraudulent_request_count = (user.fraudulent_request_count or 0) + 1
+        user.review_status = "SUSPENDED"
+        user.is_active = False
+        user.account_reviewed_at = now
+        user.flagged_reason = data.reason.strip()
+        update_user_risk(user)
+    elif action == "confirm_violation":
+        user.confirmed_policy_violations = (user.confirmed_policy_violations or 0) + 1
+        user.review_status = "NOT_REQUIRED"
+        user.account_reviewed_at = now
+        user.flagged_reason = data.reason.strip()
+        update_user_risk(user)
+    else:
+        user.is_active = True
+        user.review_status = "APPROVED"
+        user.account_reviewed_at = now
+        user.flagged_reason = None
+        update_user_risk(user)
+
+    db.add(AccountAuditLog(
+        actor_user_id=current_user.id,
+        target_user_id=user.id,
+        action=action.upper(),
+        reason=data.reason.strip(),
+        created_at=now,
+    ))
+    db.commit()
+    db.refresh(user)
+
+    notification_delivery = None
+    if action == "request_verification":
+        delivery = send_verification_email(user.email, user.full_name, token)
+        if not delivery.get("delivered"):
+            detail = (
+                "SMTP is not configured. Configure SMTP_HOST, SMTP_USER, and SMTP_PASSWORD before requesting verification."
+                if delivery.get("mode") == "smtp_unconfigured"
+                else "Verification email could not be delivered."
+            )
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
+        notification_delivery = delivery.get("mode")
+    else:
+        notification = send_account_status_notification(
+            user.email,
+            user.full_name,
+            action,
+            data.reason.strip(),
+        )
+        notification_delivery = notification.get("mode")
+
+    return {
+        "success": True,
+        "user_id": user.id,
+        "action": action,
+        "is_verified": user.is_verified,
+        "is_active": user.is_active,
+        "risk_level": user.risk_level,
+        "review_status": user.review_status,
+        "notification_delivery": notification_delivery,
+    }
+
+
+@router.get("/accounts/{user_id}/audit")
+def get_account_audit_history(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_admin(current_user)
+    return (
+        db.query(AccountAuditLog)
+        .filter(AccountAuditLog.target_user_id == user_id)
+        .order_by(AccountAuditLog.created_at.desc())
+        .all()
+    )
+
 
 @router.post("/backup")
 def trigger_backup(

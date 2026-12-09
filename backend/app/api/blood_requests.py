@@ -23,7 +23,7 @@ from app.schemas.blood_request import (
     DonorMatchResponse
 )
 
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_verified_user
 
 from app.services.location_service import geocode_location
 from app.services.matching_service import (
@@ -113,7 +113,7 @@ def process_request_matches(
 def create_blood_request(
     request_data: BloodRequestCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
 
     if current_user.role != "requester":
@@ -182,7 +182,7 @@ def create_blood_request(
 )
 def get_my_requests(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
 
     requests = (
@@ -213,7 +213,7 @@ def get_open_requests(
     ),
     blood_group: str | None = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
 
     query = db.query(BloodRequest).filter(
@@ -266,7 +266,7 @@ def get_open_requests(
 def get_request_by_id(
     request_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
 
     blood_request = db.query(BloodRequest).filter(
@@ -303,7 +303,7 @@ def get_request_matches(
     request_id: int,
     radius_km: int = Query(default=10),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
 
     blood_request = db.query(BloodRequest).filter(
@@ -367,7 +367,7 @@ def update_request_status(
     request_id: int,
     status_data: BloodRequestStatusUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
 
     blood_request = db.query(BloodRequest).filter(

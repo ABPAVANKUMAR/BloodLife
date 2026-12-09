@@ -63,14 +63,14 @@ function AuthPage() {
 
     try {
       if (mode === 'register') {
-        await registerUser({
+        const registration = await registerUser({
           full_name: fullName.trim(),
           email: email.trim(),
           password,
           role,
         })
 
-        setSuccess('Account created successfully! Please log in with your credentials.')
+        setSuccess(`${registration.verification_message} Open the verification link before using donor or requester features. Email verification confirms mailbox control only.`)
         setMode('login')
         setPassword('')
       } else if (mode === 'login') {

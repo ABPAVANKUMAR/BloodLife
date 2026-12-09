@@ -33,7 +33,6 @@ import {
   getCurrentUser,
   logoutUser,
   resendVerification,
-  devVerifyAccount,
   type User,
 } from '../services/auth'
 
@@ -176,6 +175,14 @@ function DashboardPage() {
     try {
       const currentUser = await getCurrentUser()
       setUser(currentUser)
+      if (!currentUser.is_verified && currentUser.role !== 'admin') {
+        setRequests([])
+        setNotifications([])
+        setUnreadCount(0)
+        setDonorProfile(null)
+        setMyParticipations([])
+        return
+      }
 
       const [requestResult, notifsResult] = await Promise.all([
         getMyRequests(),
@@ -286,22 +293,6 @@ function DashboardPage() {
       )
     } finally {
       setEmailResending(false)
-    }
-  }
-
-  const handleDevVerify = async () => {
-    try {
-      await devVerifyAccount()
-      if (user) {
-        setUser({ ...user, is_verified: true })
-      }
-      setEmailResendMessage('Account verified successfully via development mode!')
-    } catch (err: unknown) {
-      const detail =
-        typeof err === 'object' && err !== null && 'response' in err
-          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
-          : undefined
-      setEmailResendMessage(typeof detail === 'string' ? detail : 'Dev verification failed.')
     }
   }
 
@@ -770,7 +761,7 @@ function DashboardPage() {
                   Email Address Unverified
                 </h3>
                 <p className="mt-0.5 text-[11px] text-amber-800">
-                  Verify your email to receive emergency blood match alerts and official verification certificates.
+                  Verify your email before using donor or requester features. Email verification confirms mailbox control, not identity or medical eligibility.
                 </p>
                 {emailResendMessage && (
                   <p className="mt-1 text-[11px] font-semibold text-amber-900">
@@ -791,18 +782,12 @@ function DashboardPage() {
                 {emailResending ? 'Sending...' : 'Resend Verification Link'}
               </button>
 
-              {import.meta.env.DEV && (
-                <button
-                  type="button"
-                  onClick={() => void handleDevVerify()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 shadow-xs"
-                  title="Development-only instant verification helper"
-                >
-                  <CheckCircle2 size={13} className="text-emerald-600" />
-                  Dev Quick-Verify
-                </button>
-              )}
             </div>
+          </section>
+        )}
+        {user?.review_status === 'UNDER_ADMIN_REVIEW' && (
+          <section className="rounded-2xl border border-violet-200 bg-violet-50 p-4 text-xs text-violet-900">
+            Your account is under administrator review. A risk signal is not proof of fraud. Email verification is required before using donor or requester workflows.
           </section>
         )}
 
@@ -927,7 +912,7 @@ function DashboardPage() {
         </section>
 
         {/* DONOR DASHBOARD: REQUEST RESPONSES, PROFILE & HISTORY */}
-        {isDonor && (
+        {isDonor && user?.is_verified && (
           <div className="space-y-8">
             {/* DONOR EMERGENCY REQUESTS & RESPONSE WORKSPACE */}
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
@@ -1493,7 +1478,7 @@ function DashboardPage() {
         )}
 
         {/* REQUESTER DASHBOARD: BROADCAST & TRACKING */}
-        {!isDonor && user?.role !== 'admin' && (
+        {!isDonor && user?.role !== 'admin' && user?.is_verified && (
           <div className="space-y-8">
             <section className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
               <div className="flex items-center gap-3">
