@@ -17,8 +17,16 @@ from app.models.user import User
 create_tables()
 migrate_database_schema()
 
-def test_audit_19_requirements():
+def test_audit_19_requirements(monkeypatch):
     RateLimiterMiddleware.reset()
+    sent_tokens = {}
+
+    def capture_verification(to_email, _name, token):
+        sent_tokens[to_email] = token
+        return {"delivered": True, "mode": "test"}
+
+    monkeypatch.setattr("app.api.auth.send_verification_email", capture_verification)
+    monkeypatch.setattr("app.api.auth.domain_can_receive_email", lambda _email: True)
     with TestClient(app) as client:
         print("\n--- STARTING 19-REQUIREMENTS BACKEND AUDIT TEST SUITE ---")
 
@@ -61,7 +69,7 @@ def test_audit_19_requirements():
     # Fetch user's verification token directly from DB
     db = SessionLocal()
     db_user = db.query(User).filter(User.email == reg_email).first()
-    v_token = db_user.verification_token
+    v_token = sent_tokens[reg_email]
     db.close()
     assert v_token is not None
 

@@ -55,3 +55,12 @@ def get_current_user(
         )
 
     return user
+
+
+def get_verified_user(user: User = Depends(get_current_user)):
+    if user.role != "admin" and not user.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Verify your email address before using donor or requester workflows.",
+        )
+    return user

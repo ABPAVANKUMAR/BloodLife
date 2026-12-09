@@ -31,6 +31,7 @@ import {
   type AdminRequestItem,
   type AuditLogEntry,
 } from '../services/lifecycle'
+import AdminAccountReviewCenter from './AdminAccountReviewCenter'
 
 export default function AdminVerificationQueue() {
   const [items, setItems] = useState<AdminDonationQueueItem[]>([])
@@ -211,7 +212,7 @@ export default function AdminVerificationQueue() {
   )
 
   return (
-    <section id="admin-verification-queue" className="mt-8 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 space-y-6">
+    <section id="admin-verification-queue" className="scroll-mt-24 mt-8 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 space-y-6">
       {/* HEADER */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center border-b border-slate-100 pb-5">
         <div className="flex items-center gap-3">
@@ -256,8 +257,11 @@ export default function AdminVerificationQueue() {
         </div>
       </div>
 
+      <AdminAccountReviewCenter />
+
       {/* ADMIN PLATFORM OVERVIEW METRICS */}
-      {overview && (
+      <div id="admin-statistics" className="scroll-mt-24">
+        {overview && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 text-xs">
           <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
             <div className="flex items-center justify-between text-slate-400">
@@ -304,10 +308,12 @@ export default function AdminVerificationQueue() {
             <p className="text-[11px] text-slate-500">{overview.revoked_certificates} revoked</p>
           </div>
         </div>
-      )}
+        )}
+      </div>
 
       {/* REQUEST MODERATION TABLE */}
-      {adminRequests.length > 0 && (
+      <div id="admin-blood-requests" className="scroll-mt-24">
+        {adminRequests.length > 0 ? (
         <div className="rounded-2xl border border-slate-200 overflow-hidden">
           <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
@@ -389,7 +395,12 @@ export default function AdminVerificationQueue() {
             </table>
           </div>
         </div>
-      )}
+        ) : !loading ? (
+          <p className="rounded-xl border border-dashed border-slate-200 p-5 text-center text-xs text-slate-500">
+            No blood requests are currently available for moderation.
+          </p>
+        ) : null}
+      </div>
 
       {feedback && (
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs font-semibold text-slate-800">
@@ -398,7 +409,7 @@ export default function AdminVerificationQueue() {
       )}
 
       {/* PENDING QUEUE */}
-      <div className="space-y-4">
+      <div id="admin-pending-approvals" className="scroll-mt-24 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <Clock size={16} className="text-amber-500" />
@@ -611,12 +622,22 @@ export default function AdminVerificationQueue() {
       </div>
 
       {/* COMPLETED / VERIFIED LOGS */}
-      {historyItems.length > 0 && (
+      <div id="admin-donation-records" className="scroll-mt-24">
+        {historyItems.length > 0 ? (
         <div className="space-y-3 pt-6 border-t border-slate-100">
-          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+          <h3 id="admin-approved-certificates" className="scroll-mt-24 text-sm font-bold text-slate-900 flex items-center gap-2">
             <CheckCircle2 size={16} className="text-emerald-600" />
             Processed Donation Records ({historyItems.length})
           </h3>
+          <span id="admin-rejected-certificates" className="sr-only">
+            Rejected certificate and donation records
+          </span>
+          <span id="admin-certificate-verification" className="sr-only">
+            Certificate status and revocation records
+          </span>
+          <span id="admin-activity-logs" className="sr-only">
+            Donation audit logs
+          </span>
 
           <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 overflow-hidden text-xs">
             {historyItems.map((item) => (
@@ -673,7 +694,18 @@ export default function AdminVerificationQueue() {
             ))}
           </div>
         </div>
-      )}
+        ) : (
+          <div className="space-y-2 border-t border-slate-100 pt-6">
+            <p id="admin-approved-certificates" className="sr-only">Approved certificates</p>
+            <p id="admin-rejected-certificates" className="sr-only">Rejected certificates</p>
+            <p id="admin-certificate-verification" className="sr-only">Certificate verification records</p>
+            <p id="admin-activity-logs" className="sr-only">Donation audit logs</p>
+            <p className="rounded-xl border border-dashed border-slate-200 p-5 text-center text-xs text-slate-500">
+              No processed donation records are available.
+            </p>
+          </div>
+        )}
+      </div>
 
       {/* DECISION MODAL */}
       {selectedItem && (

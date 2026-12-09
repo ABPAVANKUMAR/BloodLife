@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import {
   HeartPulse,
   Mail,
@@ -25,9 +25,12 @@ type UserRole = 'donor' | 'requester'
 
 function AuthPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const initialMode: AuthMode = searchParams.get('mode') === 'register' ? 'register' : 'login'
+  const initialRole: UserRole = searchParams.get('role') === 'donor' ? 'donor' : 'requester'
 
-  const [mode, setMode] = useState<AuthMode>('login')
-  const [role, setRole] = useState<UserRole>('requester')
+  const [mode, setMode] = useState<AuthMode>(initialMode)
+  const [role, setRole] = useState<UserRole>(initialRole)
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -63,14 +66,14 @@ function AuthPage() {
 
     try {
       if (mode === 'register') {
-        await registerUser({
+        const registration = await registerUser({
           full_name: fullName.trim(),
           email: email.trim(),
           password,
           role,
         })
 
-        setSuccess('Account created successfully! Please log in with your credentials.')
+        setSuccess(`${registration.verification_message} Open the verification link before using donor or requester features. Email verification confirms mailbox control only.`)
         setMode('login')
         setPassword('')
       } else if (mode === 'login') {
@@ -79,7 +82,13 @@ function AuthPage() {
           password,
         })
 
-        navigate(result.user.role === 'donor' ? '/donor' : '/dashboard')
+        navigate(
+          result.user.role === 'admin'
+            ? '/admin'
+            : result.user.role === 'donor'
+              ? '/donor'
+              : '/dashboard'
+        )
       } else if (mode === 'forgot_password') {
         if (resetStep === 'request') {
           const res = await forgotPassword(email.trim())

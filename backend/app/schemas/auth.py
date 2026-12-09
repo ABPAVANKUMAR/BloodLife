@@ -1,7 +1,8 @@
 
 from typing import Literal
+from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, Field, ConfigDict
+from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
 
 
 # User registration
@@ -13,11 +14,21 @@ class UserRegister(BaseModel):
     # Admin registration is intentionally not allowed
     role: Literal["donor", "requester"] = "requester"
 
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return value.strip().lower()
+
 
 # User login
 class UserLogin(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return value.strip().lower()
 
 
 # Safe user information returned by the API
@@ -28,8 +39,17 @@ class UserResponse(BaseModel):
     role: str
     is_active: bool
     is_verified: bool = False
+    email_verification_status: str = "PENDING_VERIFICATION"
+    email_verified_at: datetime | None = None
+    risk_score: int = 0
+    risk_level: str = "LOW_RISK"
+    review_status: str = "NOT_REQUIRED"
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class RegisterResponse(UserResponse):
+    verification_message: str
 
 
 # Authentication response

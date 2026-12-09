@@ -1,11 +1,10 @@
-import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Activity,
   Bell,
   Droplets,
   HeartHandshake,
-  LogOut,
   MapPin,
   RefreshCw,
   ShieldCheck,
@@ -15,11 +14,6 @@ import {
   Crosshair,
   AlertTriangle,
   Clock,
-  TrendingUp,
-  HelpCircle,
-  Settings,
-  Menu,
-  X,
   FileCheck,
   Mail,
   CheckCircle2,
@@ -33,7 +27,6 @@ import {
   getCurrentUser,
   logoutUser,
   resendVerification,
-  devVerifyAccount,
   type User,
 } from '../services/auth'
 
@@ -74,9 +67,11 @@ import OnboardingModal from '../components/OnboardingModal'
 import AnalyticsModal from '../components/AnalyticsModal'
 import AccountSettingsModal from '../components/AccountSettingsModal'
 import AdminVerificationQueue from '../components/AdminVerificationQueue'
+import DashboardLayout from '../components/navigation/DashboardLayout'
 
 function DashboardPage() {
   const navigate = useNavigate()
+  const location = useLocation()
 
   const [user, setUser] = useState<User | null>(null)
   const [donorProfile, setDonorProfile] = useState<DonorProfile | null>(null)
@@ -95,7 +90,6 @@ function DashboardPage() {
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false)
   const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   // Email verification feedback
   const [emailResending, setEmailResending] = useState(false)
@@ -169,13 +163,31 @@ function DashboardPage() {
     ['COMPLETED', 'CERTIFICATE_ISSUED'].includes(p.status)
   )
 
-  const loadDashboard = async () => {
+  const loadDashboard = useCallback(async () => {
     setLoading(true)
     setError('')
 
     try {
       const currentUser = await getCurrentUser()
+      const expectedPath = currentUser.role === 'admin'
+        ? '/admin'
+        : currentUser.role === 'donor'
+          ? '/donor'
+          : '/dashboard'
+      if (location.pathname !== expectedPath) {
+        navigate(expectedPath, { replace: true })
+        return
+      }
+
       setUser(currentUser)
+      if (!currentUser.is_verified && currentUser.role !== 'admin') {
+        setRequests([])
+        setNotifications([])
+        setUnreadCount(0)
+        setDonorProfile(null)
+        setMyParticipations([])
+        return
+      }
 
       const [requestResult, notifsResult] = await Promise.all([
         getMyRequests(),
@@ -240,11 +252,11 @@ function DashboardPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [location.pathname, navigate])
 
   useEffect(() => {
     void loadDashboard()
-  }, [])
+  }, [loadDashboard])
 
   const handleLogout = async () => {
     await logoutUser()
@@ -286,22 +298,6 @@ function DashboardPage() {
       )
     } finally {
       setEmailResending(false)
-    }
-  }
-
-  const handleDevVerify = async () => {
-    try {
-      await devVerifyAccount()
-      if (user) {
-        setUser({ ...user, is_verified: true })
-      }
-      setEmailResendMessage('Account verified successfully via development mode!')
-    } catch (err: unknown) {
-      const detail =
-        typeof err === 'object' && err !== null && 'response' in err
-          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
-          : undefined
-      setEmailResendMessage(typeof detail === 'string' ? detail : 'Dev verification failed.')
     }
   }
 
@@ -587,179 +583,15 @@ function DashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800">
-      {/* HEADER (Requirement 12 - Responsive Mobile Layout) */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
-          <button
-            onClick={() => navigate('/')}
-            className="flex items-center gap-3 text-left"
-          >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-600 text-white shadow-sm shadow-red-200">
-              <Droplets size={23} />
-            </div>
-
-            <div>
-              <p className="text-xl font-extrabold text-slate-900 leading-tight">
-                Blood<span className="text-red-600">Life</span>
-              </p>
-              <p className="text-[11px] text-slate-400">
-                Community Blood Network
-              </p>
-            </div>
-          </button>
-
-          {/* DESKTOP NAV ACTIONS */}
-          <div className="hidden md:flex items-center gap-2.5">
-            {user?.role === 'admin' && (
-              <a
-                href="#admin-verification-queue"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50 px-3 py-2 text-xs font-bold text-purple-700 hover:bg-purple-100 shadow-2xs"
-              >
-                <ShieldCheck size={15} className="text-purple-600" />
-                <span>Admin Queue</span>
-              </a>
-            )}
-            <button
-              type="button"
-              onClick={() => setIsAnalyticsOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <TrendingUp size={15} className="text-red-600" />
-              <span>Platform Impact</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsOnboardingOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <HelpCircle size={15} className="text-slate-500" />
-              <span>Tour</span>
-            </button>
-
-            {/* NOTIFICATION BELL */}
-            <button
-              type="button"
-              onClick={() => setIsNotifModalOpen(true)}
-              className="relative rounded-xl bg-slate-100 p-2.5 text-slate-600 hover:bg-slate-200 transition"
-              title="Notifications"
-            >
-              <Bell size={18} />
-              {unreadCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white shadow-xs">
-                  {unreadCount}
-                </span>
-              )}
-            </button>
-
-            {/* SETTINGS */}
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Settings size={15} />
-              <span>Account</span>
-            </button>
-
-            {/* LOG OUT */}
-            <button
-              onClick={() => void handleLogout()}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-red-50 hover:text-red-600"
-            >
-              <LogOut size={15} />
-              <span>Log out</span>
-            </button>
-          </div>
-
-          {/* MOBILE HAMBURGER BUTTON */}
-          <div className="flex items-center gap-2 md:hidden">
-            <button
-              type="button"
-              onClick={() => setIsNotifModalOpen(true)}
-              className="relative rounded-xl bg-slate-100 p-2 text-slate-600"
-            >
-              <Bell size={18} />
-              {unreadCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold text-white">
-                  {unreadCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="rounded-xl border border-slate-200 p-2 text-slate-700"
-            >
-              {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
-            </button>
-          </div>
-        </div>
-
-        {/* MOBILE DRAWER */}
-        {mobileMenuOpen && (
-          <div className="border-t border-slate-200 bg-white p-4 md:hidden space-y-2 text-xs">
-            {user?.role === 'admin' && (
-              <a
-                href="#admin-verification-queue"
-                onClick={() => setMobileMenuOpen(false)}
-                className="flex w-full items-center gap-2 rounded-xl p-2.5 font-bold text-purple-700 bg-purple-50 hover:bg-purple-100"
-              >
-                <ShieldCheck size={16} className="text-purple-600" />
-                Admin Verification Queue
-              </a>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setIsAnalyticsOpen(true)
-                setMobileMenuOpen(false)
-              }}
-              className="flex w-full items-center gap-2 rounded-xl p-2.5 font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <TrendingUp size={16} className="text-red-600" />
-              Platform Impact & Analytics
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsOnboardingOpen(true)
-                setMobileMenuOpen(false)
-              }}
-              className="flex w-full items-center gap-2 rounded-xl p-2.5 font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <HelpCircle size={16} className="text-slate-500" />
-              Platform Tour & Guide
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsSettingsOpen(true)
-                setMobileMenuOpen(false)
-              }}
-              className="flex w-full items-center gap-2 rounded-xl p-2.5 font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Settings size={16} />
-              Account Settings & Privacy
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              className="flex w-full items-center gap-2 rounded-xl p-2.5 font-semibold text-red-600 hover:bg-red-50"
-            >
-              <LogOut size={16} />
-              Log Out
-            </button>
-          </div>
-        )}
-      </header>
-
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-8">
+    <DashboardLayout
+      user={user}
+      unreadCount={unreadCount}
+      onNotifications={() => setIsNotifModalOpen(true)}
+      onSettings={() => setIsSettingsOpen(true)}
+      onLogout={() => void handleLogout()}
+      onAnalytics={() => setIsAnalyticsOpen(true)}
+    >
+      <main className="mx-auto max-w-7xl space-y-8 py-3">
         {/* EMAIL VERIFICATION NOTICE (Requirement 3) */}
         {user && !user.is_verified && (
           <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-2xs">
@@ -770,7 +602,7 @@ function DashboardPage() {
                   Email Address Unverified
                 </h3>
                 <p className="mt-0.5 text-[11px] text-amber-800">
-                  Verify your email to receive emergency blood match alerts and official verification certificates.
+                  Verify your email before using donor or requester features. Email verification confirms mailbox control, not identity or medical eligibility.
                 </p>
                 {emailResendMessage && (
                   <p className="mt-1 text-[11px] font-semibold text-amber-900">
@@ -791,18 +623,12 @@ function DashboardPage() {
                 {emailResending ? 'Sending...' : 'Resend Verification Link'}
               </button>
 
-              {import.meta.env.DEV && (
-                <button
-                  type="button"
-                  onClick={() => void handleDevVerify()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 shadow-xs"
-                  title="Development-only instant verification helper"
-                >
-                  <CheckCircle2 size={13} className="text-emerald-600" />
-                  Dev Quick-Verify
-                </button>
-              )}
             </div>
+          </section>
+        )}
+        {user?.review_status === 'UNDER_ADMIN_REVIEW' && (
+          <section className="rounded-2xl border border-violet-200 bg-violet-50 p-4 text-xs text-violet-900">
+            Your account is under administrator review. A risk signal is not proof of fraud. Email verification is required before using donor or requester workflows.
           </section>
         )}
 
@@ -838,7 +664,7 @@ function DashboardPage() {
         )}
 
         {/* WELCOME BANNER */}
-        <section className="flex flex-col justify-between gap-4 rounded-3xl bg-white p-6 shadow-sm border border-slate-100 sm:flex-row sm:items-center sm:p-8">
+        <section id={user.role === 'admin' ? 'admin-dashboard' : 'dashboard'} className="scroll-mt-24 flex flex-col justify-between gap-4 rounded-3xl bg-white p-6 shadow-sm border border-slate-100 sm:flex-row sm:items-center sm:p-8">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-red-600">
               BloodLife Community Portal
@@ -849,7 +675,9 @@ function DashboardPage() {
             <p className="mt-1 text-xs text-slate-500">
               {isDonor
                 ? 'Thank you for your willingness to donate blood and save lives.'
-                : 'Create blood requests, track accepted donors, and locate certified blood banks.'}
+                : user.role === 'admin'
+                  ? 'Review account activity, donation verification, and platform health.'
+                  : 'Create blood requests, track accepted donors, and locate certified blood banks.'}
             </p>
           </div>
 
@@ -863,7 +691,7 @@ function DashboardPage() {
         </section>
 
         {/* ACCOUNT INFORMATION CARDS */}
-        <section className="grid gap-5 md:grid-cols-3">
+        <section id={isDonor ? 'account-summary' : user.role === 'admin' ? 'admin-profile' : 'profile'} className="scroll-mt-24 grid gap-5 md:grid-cols-3">
           <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm md:col-span-2">
             <div className="flex items-start gap-4">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-600">
@@ -927,10 +755,10 @@ function DashboardPage() {
         </section>
 
         {/* DONOR DASHBOARD: REQUEST RESPONSES, PROFILE & HISTORY */}
-        {isDonor && (
+        {isDonor && user?.is_verified && (
           <div className="space-y-8">
             {/* DONOR EMERGENCY REQUESTS & RESPONSE WORKSPACE */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
+            <section id="donor-requests" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
               <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                 <div className="flex items-center gap-3">
                   <div className="rounded-xl bg-red-50 p-2.5 text-red-600">
@@ -1283,7 +1111,7 @@ function DashboardPage() {
             </section>
 
             {/* DONOR PROFILE FORM */}
-            <section className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
+            <section id="profile" className="scroll-mt-24 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
               <div className="flex items-center gap-3">
                 <div className="rounded-xl bg-red-50 p-2.5 text-red-600">
                   <HeartHandshake size={23} />
@@ -1483,7 +1311,9 @@ function DashboardPage() {
             </section>
 
             {/* MY DONATION HISTORY & E-CERTIFICATES (Requirement E & F) */}
-            <DonationHistory />
+            <div id="my-donations" className="scroll-mt-24">
+              <DonationHistory />
+            </div>
           </div>
         )}
 
@@ -1493,9 +1323,9 @@ function DashboardPage() {
         )}
 
         {/* REQUESTER DASHBOARD: BROADCAST & TRACKING */}
-        {!isDonor && user?.role !== 'admin' && (
+        {!isDonor && user?.role !== 'admin' && user?.is_verified && (
           <div className="space-y-8">
-            <section className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
+            <section id="request-blood" className="scroll-mt-24 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
               <div className="flex items-center gap-3">
                 <div className="rounded-xl bg-red-50 p-2.5 text-red-600">
                   <Droplets size={24} />
@@ -1731,18 +1561,24 @@ function DashboardPage() {
             </section>
 
             {/* REQUESTER TRACKING & VERIFICATION REVIEW (Requirement G, B, C) */}
-            <RequesterTracking
-              requests={requests}
-              onRefreshRequests={() => void loadDashboard()}
-            />
+            <div id="request-tracking" className="scroll-mt-24">
+              <RequesterTracking
+                requests={requests}
+                onRefreshRequests={() => void loadDashboard()}
+              />
+            </div>
           </div>
         )}
 
         {/* SECTION 2: NEARBY DONOR DISCOVERY */}
-        <NearbyDonorMap city={discoveryCity} />
+        <div id="nearby-donors" className="scroll-mt-24">
+          <NearbyDonorMap city={discoveryCity} />
+        </div>
 
         {/* SECTION 3: NEARBY BLOOD BANKS */}
-        <NearbyBloodBanks city={discoveryCity} />
+        <div id="nearby-blood-banks" className="scroll-mt-24">
+          <NearbyBloodBanks city={discoveryCity} />
+        </div>
 
         {/* SECTION 4: WBC HEALTH DASHBOARD */}
         <WBCDashboard />
@@ -1816,7 +1652,7 @@ function DashboardPage() {
           navigate('/login')
         }}
       />
-    </div>
+    </DashboardLayout>
   )
 }
 

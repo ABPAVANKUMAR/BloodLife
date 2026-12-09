@@ -15,7 +15,10 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
 
         # Rules: category -> (max_requests, window_seconds)
         self.rules = {
-            "auth": (10, 60),      # 10 req / min for auth endpoints (brute force protection)
+            "auth": (10, 60),
+            "register": (5, 900),
+            "verification": (10, 60),
+            "resend_verification": (5, 3600),
             "emergency": (15, 60), # 15 req / min for emergency broadcasts
             "general": (180, 60),  # 180 req / min for general usage
         }
@@ -26,7 +29,13 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
             cls.instance.history.clear()
 
     def _get_category(self, path: str, method: str) -> str:
-        if path.startswith("/api/auth/login") or path.startswith("/api/auth/register") or path.startswith("/api/auth/forgot-password") or path.startswith("/api/auth/reset-password"):
+        if path.startswith("/api/auth/register"):
+            return "register"
+        if path.startswith("/api/auth/resend-verification"):
+            return "resend_verification"
+        if path.startswith("/api/auth/verify-email"):
+            return "verification"
+        if path.startswith("/api/auth/login") or path.startswith("/api/auth/forgot-password") or path.startswith("/api/auth/reset-password"):
             return "auth"
         if path.startswith("/api/requests") and method == "POST":
             return "emergency"

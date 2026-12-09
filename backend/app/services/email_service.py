@@ -1,6 +1,8 @@
 import os
 import smtplib
 import logging
+import secrets
+from html import escape
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -24,6 +26,7 @@ def send_verification_email(
     NEVER logs passwords or verification tokens.
     """
     verify_url = f"{settings.primary_frontend_url}/verify-email?token={token}"
+    safe_recipient_name = escape(recipient_name)
     subject = "Verify your BloodLife account"
 
     # Plain text alternative
@@ -76,7 +79,7 @@ def send_verification_email(
                 Confirm your email address
               </h1>
               <p style="margin: 0 0 16px 0; font-size: 14px; line-height: 24px; color: #475569;">
-                Hello <strong>{recipient_name}</strong>,
+                Hello <strong>{safe_recipient_name}</strong>,
               </p>
               <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 24px; color: #475569;">
                 Thank you for stepping forward to join BloodLife. To activate your account, receive emergency blood match alerts, and access official verified donation certificates, please verify your email address:
@@ -167,12 +170,12 @@ def send_verification_email(
         return {"delivered": False, "mode": "smtp_unconfigured"}
 
     # 3. Development Secure Outbox
-    DEV_OUTBOX_DIR.mkdir(parents=True, exist_ok=True)
     clean_prefix = "".join(c for c in to_email.split("@")[0] if c.isalnum() or c in ("-", "_"))
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     outbox_file = DEV_OUTBOX_DIR / f"verify_{clean_prefix}_{timestamp}.html"
 
     try:
+        DEV_OUTBOX_DIR.mkdir(parents=True, exist_ok=True)
         with open(outbox_file, "w", encoding="utf-8") as f:
             f.write(html_content)
         logger.info(f"[DEV EMAIL] Verification email written to dev_outbox: {outbox_file.name}")
@@ -180,3 +183,129 @@ def send_verification_email(
     except Exception as exc:
         logger.error(f"Failed to write dev outbox email: {exc}")
         return {"delivered": False, "error": str(exc)}
+
+
+def send_account_status_notification(
+    to_email: str,
+    recipient_name: str,
+    action: str,
+    reason: str,
+) -> dict:
+    safe_name = escape(recipient_name)
+    safe_action = escape(action.replace("_", " ").title())
+    safe_reason = escape(reason)
+    subject = "An update to your BloodLife account"
+    text_content = (
+        f"Hello {recipient_name},\n\n"
+        f"An administrator updated your BloodLife account: {action.replace('_', ' ')}.\n"
+        f"Reason: {reason}\n\n"
+        f"If you have questions, please contact BloodLife support.\n"
+    )
+    html_content = (
+        "<!doctype html><html><body>"
+        f"<p>Hello <strong>{safe_name}</strong>,</p>"
+        f"<p>An administrator updated your BloodLife account: <strong>{safe_action}</strong>.</p>"
+        f"<p>Reason: {safe_reason}</p>"
+        "<p>If you have questions, please contact BloodLife support.</p>"
+        "</body></html>"
+    )
+
+    has_smtp = bool(settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD)
+    if has_smtp:
+        try:
+            msg = MIMEMultipart("alternative")
+            msg["Subject"] = subject
+            msg["From"] = f"{settings.SMTP_FROM_NAME} <{settings.SMTP_FROM_EMAIL}>"
+            msg["To"] = to_email
+            msg.attach(MIMEText(text_content, "plain"))
+            msg.attach(MIMEText(html_content, "html"))
+            with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
+                if settings.SMTP_TLS:
+                    server.starttls()
+                server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                server.send_message(msg)
+            return {"delivered": True, "mode": "smtp"}
+        except Exception as exc:
+            logger.error(f"Account status email delivery failed: {type(exc).__name__}")
+            return {"delivered": False, "mode": "smtp_failure"}
+
+    if settings.ENVIRONMENT.lower() == "production":
+        logger.warning("SMTP credentials are not configured; account status notification not dispatched.")
+        return {"delivered": False, "mode": "smtp_unconfigured"}
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    outbox_file = DEV_OUTBOX_DIR / f"account_update_{timestamp}_{secrets.token_hex(4)}.html"
+    try:
+        DEV_OUTBOX_DIR.mkdir(parents=True, exist_ok=True)
+        outbox_file.write_text(html_content, encoding="utf-8")
+        return {"delivered": True, "mode": "dev_outbox"}
+    except OSError as exc:
+        logger.error(f"Failed to write account notification to dev outbox: {type(exc).__name__}")
+        return {"delivered": False, "mode": "dev_outbox_failure"}
+
+
+def send_password_reset_email(
+    to_email: str,
+    recipient_name: str,
+    token: str,
+) -> dict:
+    safe_name = escape(recipient_name)
+    safe_token = escape(token)
+    subject = "Reset your BloodLife password"
+    text_content = (
+        f"Hello {recipient_name},\n\n"
+        "Use this one-time security token to reset your BloodLife password:\n\n"
+        f"{token}\n\n"
+        "This token expires in 1 hour. If you did not request a password reset, "
+        "you can ignore this email.\n"
+    )
+    html_content = (
+        "<!doctype html><html><body>"
+        f"<p>Hello <strong>{safe_name}</strong>,</p>"
+        "<p>Use this one-time security token to reset your BloodLife password:</p>"
+        f"<p style=\"font-family:monospace;word-break:break-all\">{safe_token}</p>"
+        "<p>This token expires in 1 hour. If you did not request a password reset, "
+        "you can ignore this email.</p>"
+        "</body></html>"
+    )
+    has_smtp = bool(settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD)
+
+    if has_smtp:
+        try:
+            msg = MIMEMultipart("alternative")
+            msg["Subject"] = subject
+            msg["From"] = f"{settings.SMTP_FROM_NAME} <{settings.SMTP_FROM_EMAIL}>"
+            msg["To"] = to_email
+            msg.attach(MIMEText(text_content, "plain"))
+            msg.attach(MIMEText(html_content, "html"))
+            with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
+                if settings.SMTP_TLS:
+                    server.starttls()
+                server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                server.send_message(msg)
+            logger.info("Password reset email dispatched via SMTP.")
+            return {"delivered": True, "mode": "smtp"}
+        except Exception as exc:
+            logger.error(f"Password reset email delivery failed: {type(exc).__name__}")
+            if settings.ENVIRONMENT.lower() == "production":
+                return {"delivered": False, "mode": "smtp_failure"}
+
+    if settings.ENVIRONMENT.lower() == "production":
+        logger.warning("SMTP credentials are not configured; password reset email not dispatched.")
+        return {"delivered": False, "mode": "smtp_unconfigured"}
+
+    clean_prefix = "".join(
+        char for char in to_email.split("@")[0] if char.isalnum() or char in ("-", "_")
+    )
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    outbox_file = DEV_OUTBOX_DIR / (
+        f"password_reset_{clean_prefix}_{timestamp}_{secrets.token_hex(4)}.html"
+    )
+    try:
+        DEV_OUTBOX_DIR.mkdir(parents=True, exist_ok=True)
+        outbox_file.write_text(html_content, encoding="utf-8")
+        logger.info(f"[DEV EMAIL] Password reset email written to dev_outbox: {outbox_file.name}")
+        return {"delivered": True, "mode": "dev_outbox"}
+    except OSError as exc:
+        logger.error(f"Failed to write password reset email: {type(exc).__name__}")
+        return {"delivered": False, "mode": "dev_outbox_failure"}

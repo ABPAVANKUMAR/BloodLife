@@ -13,7 +13,7 @@ from app.models.donation_participation import DonationParticipation
 from app.models.donation_record import DonationRecord
 from app.models.certificate import Certificate
 from app.models.deferral_policy import DeferralPolicy
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_verified_user
 from app.schemas.donation_lifecycle import (
     DonationParticipationResponse,
     DonationReportInput,
@@ -160,7 +160,7 @@ def enrich_participation(
 )
 def get_my_participations(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Retrieve all blood request participations for the authenticated donor.
@@ -180,7 +180,7 @@ def get_my_participations(
 )
 def get_my_accepted_participations(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Retrieve accepted and ongoing blood request participations for the authenticated donor
@@ -209,7 +209,7 @@ def get_my_accepted_participations(
 def accept_request_participation(
     participation_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Donor accepts an emergency blood request and unlocks authorized contact exchange.
@@ -229,7 +229,7 @@ def accept_request_participation(
 def decline_request_participation(
     participation_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Donor declines/rejects an emergency blood request.
@@ -245,7 +245,7 @@ def decline_request_participation(
 def reject_request_participation(
     participation_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Alias for declining/rejecting an emergency blood request.
@@ -265,7 +265,7 @@ def reject_request_participation(
 def get_participation_contact_exchange(
     participation_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Retrieve exchanged contact details between the original requester and accepting donor.
@@ -286,7 +286,7 @@ def report_donation_details(
     participation_id: int,
     data: DonationReportInput,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Donor submits verified donation event details (date, hospital, proof reference, units).
@@ -317,7 +317,7 @@ def report_donation_details(
 def get_request_participations(
     request_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Requester views all donor participations and progress for their blood request.
@@ -356,7 +356,7 @@ def confirm_donation_requester(
     participation_id: int,
     data: RequesterConfirmationInput,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Original blood requester confirms or rejects the donor's self-reported donation.
@@ -389,7 +389,7 @@ def confirm_donation_requester(
 )
 def get_admin_queue(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Retrieve all donations requiring administrative review and approval.
@@ -410,7 +410,7 @@ def admin_make_decision(
     participation_id: int,
     data: AdminDecisionInput,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Administrator reviews and approves, rejects, or requests clarification.
@@ -444,7 +444,7 @@ def admin_make_decision(
 def get_audit_trail(
     participation_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Retrieve chronological audit trail for a donation participation.
@@ -476,7 +476,7 @@ def revoke_certificate_endpoint(
     certificate_id: int,
     data: CertificateRevokeInput,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Administrator revokes an issued certificate.
@@ -507,7 +507,7 @@ def verify_donation_endpoint(
     participation_id: int,
     data: DonationVerificationInput,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Requester or authorized verifier confirms or rejects submitted donation details.
@@ -538,7 +538,7 @@ def verify_donation_endpoint(
 )
 def get_my_donation_history(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Retrieve permanent verified donation history for the authenticated donor only.
@@ -573,7 +573,7 @@ def get_my_donation_history(
 def download_certificate_pdf(
     certificate_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Authenticated donor downloads their official recognition PDF certificate.
@@ -673,7 +673,7 @@ def public_verify_certificate(
 )
 def get_donor_deferral_status(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Get current post-donation deferral rules and next eligibility review date for the logged-in donor.
@@ -720,7 +720,7 @@ def get_global_deferral_policy(
 def update_global_deferral_policy(
     data: DeferralPolicyUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     """
     Administrator configuration of clinical deferral policy (e.g. 90 days).

@@ -10,6 +10,7 @@ from app.models.donation_verification import DonationVerification
 from app.models.certificate import Certificate
 from app.models.deferral_policy import DeferralPolicy
 from app.models.donation_audit_log import DonationAuditLog
+from app.models.account_audit_log import AccountAuditLog
 
 __all__ = [
     "User",
@@ -23,5 +24,6 @@ __all__ = [
     "DonationVerification",
     "Certificate",
     "DeferralPolicy",
-    "DonationAuditLog"
+    "DonationAuditLog",
+    "AccountAuditLog"
 ]

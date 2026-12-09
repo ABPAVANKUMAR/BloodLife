@@ -1,7 +1,7 @@
 import os
 import sys
 import uuid
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime, timezone
 from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
@@ -41,14 +41,15 @@ def create_user_helper(client: TestClient, role: str, name_prefix: str = "User")
         "role": reg_role
     })
 
-    # If role needs to be admin, elevate in DB
+    db = SessionLocal()
+    u = db.query(User).filter(User.email == email).first()
+    u.is_verified = True
+    u.email_verification_status = "VERIFIED"
+    u.email_verified_at = datetime.now(timezone.utc)
     if role == "admin":
-        db = SessionLocal()
-        u = db.query(User).filter(User.email == email).first()
         u.role = "admin"
-        u.is_verified = True
-        db.commit()
-        db.close()
+    db.commit()
+    db.close()
 
     # Login
     res = client.post("/api/auth/login", json={"email": email, "password": password})

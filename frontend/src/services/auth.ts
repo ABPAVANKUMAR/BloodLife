@@ -19,12 +19,21 @@ export interface User {
   role: string
   is_active: boolean
   is_verified?: boolean
+  email_verification_status?: string
+  email_verified_at?: string | null
+  risk_score?: number
+  risk_level?: string
+  review_status?: string
 }
 
 export interface LoginResponse {
   access_token: string
   token_type: string
   user: User
+}
+
+export interface RegisterResponse extends User {
+  verification_message: string
 }
 
 export interface MessageResponse {
@@ -55,8 +64,8 @@ export interface PlatformAnalytics {
 }
 
 // Register a new user
-export const registerUser = async (data: RegisterData): Promise<User> => {
-  const response = await api.post<User>('/api/auth/register', data)
+export const registerUser = async (data: RegisterData): Promise<RegisterResponse> => {
+  const response = await api.post<RegisterResponse>('/api/auth/register', data)
   return response.data
 }
 
@@ -113,12 +122,6 @@ export const verifyEmail = async (token: string): Promise<MessageResponse> => {
 // Resend Verification Email
 export const resendVerification = async (): Promise<MessageResponse> => {
   const response = await api.post<MessageResponse>('/api/auth/resend-verification')
-  return response.data
-}
-
-// Secure Development-Only Email Verification
-export const devVerifyAccount = async (): Promise<MessageResponse> => {
-  const response = await api.post<MessageResponse>('/api/auth/dev-verify')
   return response.data
 }
 

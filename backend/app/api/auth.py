@@ -1,8 +1,9 @@
 
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from app.db.database import get_db
@@ -16,6 +17,7 @@ from app.schemas.auth import (
     UserRegister,
     UserLogin,
     UserResponse,
+    RegisterResponse,
     TokenResponse,
     ForgotPasswordRequest,
     ResetPasswordRequest,
@@ -31,8 +33,18 @@ from app.core.security import (
     generate_secure_token
 )
 
+from app.services.email_service import (
+    send_password_reset_email,
+    send_verification_email,
+)
 from app.core.config import settings
-from app.services.email_service import send_verification_email
+from app.services.account_risk_service import (
+    domain_can_receive_email,
+    recent_registration_count,
+    registration_fingerprint,
+    update_user_risk,
+    verification_token_hash,
+)
 from app.core.dependencies import get_current_user
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -49,56 +61,91 @@ router = APIRouter(
 
 @router.post(
     "/register",
-    response_model=UserResponse,
+    response_model=RegisterResponse,
     status_code=status.HTTP_201_CREATED
 )
 def register_user(
     user_data: UserRegister,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     existing_user = db.query(User).filter(
-        User.email == user_data.email
+        func.lower(User.email) == user_data.email
     ).first()
 
     if existing_user:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Email is already registered"
+            detail="Registration could not be completed with the provided details."
         )
 
     now = datetime.now(timezone.utc)
     verification_token = generate_secure_token()
+    fingerprint = registration_fingerprint(
+        request.client.host if request.client else None
+    )
+    recent_registrations = recent_registration_count(db, fingerprint)
     new_user = User(
         full_name=user_data.full_name,
         email=user_data.email,
         hashed_password=hash_password(user_data.password),
         role=user_data.role,
-        verification_token=verification_token,
+        email_verification_status="PENDING_VERIFICATION",
+        verification_token=verification_token_hash(verification_token),
         verification_token_expires_at=now + timedelta(hours=1),
         verification_sent_at=now,
-        is_verified=False
+        is_verified=False,
+        registration_fingerprint=fingerprint,
+    )
+    mail_domain_configured = domain_can_receive_email(user_data.email)
+    update_user_risk(
+        new_user,
+        recent_same_fingerprint=recent_registrations,
+        mail_domain_configured=mail_domain_configured,
     )
 
     try:
         db.add(new_user)
         db.commit()
         db.refresh(new_user)
-
-        # Dispatch verification email
-        try:
-            send_verification_email(new_user.email, new_user.full_name, verification_token)
-        except Exception:
-            pass
-
     except IntegrityError:
         db.rollback()
 
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Email is already registered"
+            detail="Registration could not be completed with the provided details."
         )
 
-    return new_user
+    delivery = send_verification_email(new_user.email, new_user.full_name, verification_token)
+    if not delivery.get("delivered"):
+        if delivery.get("mode") == "smtp_unconfigured":
+            detail = "Account created but email verification could not be sent: SMTP is not configured. Configure SMTP_HOST, SMTP_USER, and SMTP_PASSWORD, then sign in and request a new verification email."
+        else:
+            detail = "Account created but email verification could not be delivered. Please sign in later and request a new verification email."
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=detail,
+        )
+
+    delivery_message = (
+        "Account created. SMTP is not configured; verification is available in the local development outbox."
+        if delivery.get("mode") == "dev_outbox"
+        else "Account created. A verification link has been sent to your email address."
+    )
+    return {
+        "id": new_user.id,
+        "full_name": new_user.full_name,
+        "email": new_user.email,
+        "role": new_user.role,
+        "is_active": new_user.is_active,
+        "is_verified": new_user.is_verified,
+        "email_verification_status": new_user.email_verification_status,
+        "email_verified_at": new_user.email_verified_at,
+        "risk_score": new_user.risk_score,
+        "risk_level": new_user.risk_level,
+        "review_status": new_user.review_status,
+        "verification_message": delivery_message,
+    }
 
 
 # --------------------------------------------------
@@ -114,7 +161,7 @@ def login_user(
     db: Session = Depends(get_db)
 ):
     user = db.query(User).filter(
-        User.email == login_data.email
+        func.lower(User.email) == login_data.email
     ).first()
 
     if not user or not verify_password(
@@ -128,8 +175,8 @@ def login_user(
 
     if not user.is_active:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This account is inactive"
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password"
         )
 
     token = create_access_token(user.id)
@@ -189,6 +236,16 @@ def forgot_password(
     data: ForgotPasswordRequest,
     db: Session = Depends(get_db)
 ):
+    if settings.ENVIRONMENT.lower() == "production" and not all((
+        settings.SMTP_HOST,
+        settings.SMTP_USER,
+        settings.SMTP_PASSWORD,
+    )):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Password reset email is unavailable because SMTP is not configured. Please contact support.",
+        )
+
     user = db.query(User).filter(User.email == data.email).first()
 
     # Always return success message to prevent user enumeration
@@ -202,6 +259,18 @@ def forgot_password(
     user.reset_token = token
     user.reset_token_expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
     db.commit()
+
+    delivery = send_password_reset_email(user.email, user.full_name, token)
+    if not delivery.get("delivered"):
+        detail = (
+            "Password reset email could not be delivered. Please try again later."
+            if delivery.get("mode") != "smtp_unconfigured"
+            else "Password reset email is unavailable because SMTP is not configured. Please contact support."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=detail,
+        )
 
     return MessageResponse(
         message="If an account with that email exists, password reset instructions have been dispatched to your email address.",
@@ -263,7 +332,8 @@ def verify_email(
             detail="No verification token was provided."
         )
 
-    user = db.query(User).filter(User.verification_token == clean_token).first()
+    token_digest = verification_token_hash(clean_token)
+    user = db.query(User).filter(User.verification_token == token_digest).first()
 
     if not user:
         raise HTTPException(
@@ -279,18 +349,25 @@ def verify_email(
 
     now = datetime.now(timezone.utc)
     expires_at = user.verification_token_expires_at
-    if expires_at:
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
-        if expires_at < now:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="This verification link has expired. Verification links are valid for 1 hour. Please log in to your account and request a new verification link."
-            )
+    if expires_at and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not expires_at or expires_at < now:
+        user.verification_failed_attempts = (user.verification_failed_attempts or 0) + 1
+        user.last_verification_attempt = now
+        update_user_risk(user)
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This verification link has expired. Verification links are valid for 1 hour. Please log in to your account and request a new verification link."
+        )
 
     user.is_verified = True
+    user.email_verification_status = "VERIFIED"
+    user.email_verified_at = now
+    user.last_verification_attempt = now
     user.verification_token = None
     user.verification_token_expires_at = None
+    update_user_risk(user)
     db.commit()
 
     return MessageResponse(
@@ -318,6 +395,18 @@ def resend_verification(
         )
 
     now = datetime.now(timezone.utc)
+    window_started_at = current_user.verification_resend_window_started_at
+    if window_started_at and window_started_at.tzinfo is None:
+        window_started_at = window_started_at.replace(tzinfo=timezone.utc)
+    if not window_started_at or (now - window_started_at).total_seconds() >= 86400:
+        current_user.verification_resend_window_started_at = now
+        current_user.verification_resend_count = 0
+    if (current_user.verification_resend_count or 0) >= 5:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Daily verification email limit reached. Please try again later.",
+            headers={"Retry-After": "86400"},
+        )
 
     # 60-second resend cooldown check
     if current_user.verification_sent_at:
@@ -334,16 +423,23 @@ def resend_verification(
             )
 
     new_token = generate_secure_token()
-    current_user.verification_token = new_token
+    current_user.verification_token = verification_token_hash(new_token)
     current_user.verification_token_expires_at = now + timedelta(hours=1)
     current_user.verification_sent_at = now
+    current_user.verification_resend_count = (current_user.verification_resend_count or 0) + 1
     db.commit()
 
-    # Dispatch email (production SMTP or dev outbox)
-    try:
-        send_verification_email(current_user.email, current_user.full_name, new_token)
-    except Exception:
-        pass
+    delivery = send_verification_email(current_user.email, current_user.full_name, new_token)
+    if not delivery.get("delivered"):
+        detail = (
+            "SMTP is not configured. Configure SMTP_HOST, SMTP_USER, and SMTP_PASSWORD before requesting verification."
+            if delivery.get("mode") == "smtp_unconfigured"
+            else "Verification email could not be delivered. Please try again later."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=detail,
+        )
 
     return MessageResponse(
         message="A verification link has been sent to your email address. Please check your inbox and click the link to verify your account.",
@@ -361,26 +457,10 @@ def resend_verification(
 )
 def dev_verify_current_user(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
 ):
-    """
-    Secure development-only mechanism to verify the authenticated user's email.
-    Explicitly disabled and returns 403 in production.
-    """
-    if settings.ENVIRONMENT.lower() != "development":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Development verification endpoint is disabled in production."
-        )
-
-    current_user.is_verified = True
-    current_user.verification_token = None
-    current_user.verification_token_expires_at = None
-    db.commit()
-
-    return MessageResponse(
-        message="Account email successfully verified via development verification mechanism.",
-        success=True
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Email verification requires using the secure link sent to your registered email address.",
     )
 
 

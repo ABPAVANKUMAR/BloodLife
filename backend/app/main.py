@@ -108,14 +108,42 @@ def migrate_database_schema():
                     u_cols = {c["name"] for c in insp.get_columns("users")}
                     for col_def in [
                         ("is_verified", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                        ("email_verification_status", "VARCHAR(30) NOT NULL DEFAULT 'PENDING_VERIFICATION'"),
+                        ("email_verified_at", "TIMESTAMPTZ"),
                         ("verification_token", "VARCHAR(255)"),
                         ("verification_token_expires_at", "TIMESTAMPTZ"),
                         ("verification_sent_at", "TIMESTAMPTZ"),
+                        ("verification_resend_count", "INTEGER NOT NULL DEFAULT 0"),
+                        ("verification_resend_window_started_at", "TIMESTAMPTZ"),
+                        ("verification_failed_attempts", "INTEGER NOT NULL DEFAULT 0"),
+                        ("last_verification_attempt", "TIMESTAMPTZ"),
+                        ("registration_fingerprint", "VARCHAR(64)"),
+                        ("email_domain_configured", "BOOLEAN"),
+                        ("risk_score", "INTEGER NOT NULL DEFAULT 0"),
+                        ("risk_level", "VARCHAR(30) NOT NULL DEFAULT 'LOW_RISK'"),
+                        ("risk_signals", "TEXT"),
+                        ("review_status", "VARCHAR(30) NOT NULL DEFAULT 'NOT_REQUIRED'"),
+                        ("flagged_reason", "TEXT"),
+                        ("confirmed_policy_violations", "INTEGER NOT NULL DEFAULT 0"),
+                        ("fraudulent_request_count", "INTEGER NOT NULL DEFAULT 0"),
+                        ("account_reviewed_at", "TIMESTAMPTZ"),
                         ("reset_token", "VARCHAR(255)"),
                         ("reset_token_expires_at", "TIMESTAMPTZ"),
                     ]:
                         if col_def[0] not in u_cols:
                             conn.execute(text(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {col_def[0]} {col_def[1]}"))
+                    conn.execute(text(
+                        "UPDATE users SET email_verification_status = 'VERIFIED' "
+                        "WHERE is_verified = TRUE AND email_verification_status = 'PENDING_VERIFICATION'"
+                    ))
+                    conn.execute(text(
+                        "UPDATE users SET email_verified_at = created_at "
+                        "WHERE is_verified = TRUE AND email_verified_at IS NULL"
+                    ))
+                    conn.execute(text(
+                        "CREATE INDEX IF NOT EXISTS ix_users_registration_fingerprint "
+                        "ON users (registration_fingerprint)"
+                    ))
                 if insp.has_table("donation_participations"):
                     p_cols = {c["name"] for c in insp.get_columns("donation_participations")}
                     for col_name, col_type in [
@@ -167,6 +195,39 @@ def migrate_database_schema():
             user_cols = [r[1] for r in res_user]
             if "is_verified" not in user_cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN is_verified BOOLEAN NOT NULL DEFAULT 0"))
+            user_migrations = [
+                ("email_verification_status", "VARCHAR(30) NOT NULL DEFAULT 'PENDING_VERIFICATION'"),
+                ("email_verified_at", "DATETIME"),
+                ("verification_resend_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("verification_resend_window_started_at", "DATETIME"),
+                ("verification_failed_attempts", "INTEGER NOT NULL DEFAULT 0"),
+                ("last_verification_attempt", "DATETIME"),
+                ("registration_fingerprint", "VARCHAR(64)"),
+                ("email_domain_configured", "BOOLEAN"),
+                ("risk_score", "INTEGER NOT NULL DEFAULT 0"),
+                ("risk_level", "VARCHAR(30) NOT NULL DEFAULT 'LOW_RISK'"),
+                ("risk_signals", "TEXT"),
+                ("review_status", "VARCHAR(30) NOT NULL DEFAULT 'NOT_REQUIRED'"),
+                ("flagged_reason", "TEXT"),
+                ("confirmed_policy_violations", "INTEGER NOT NULL DEFAULT 0"),
+                ("fraudulent_request_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("account_reviewed_at", "DATETIME"),
+            ]
+            for col_name, col_type in user_migrations:
+                if col_name not in user_cols:
+                    conn.execute(text(f"ALTER TABLE users ADD COLUMN {col_name} {col_type}"))
+            conn.execute(text(
+                "UPDATE users SET email_verification_status = 'VERIFIED' "
+                "WHERE is_verified = 1 AND email_verification_status = 'PENDING_VERIFICATION'"
+            ))
+            conn.execute(text(
+                "UPDATE users SET email_verified_at = created_at "
+                "WHERE is_verified = 1 AND email_verified_at IS NULL"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_users_registration_fingerprint "
+                "ON users (registration_fingerprint)"
+            ))
             if "verification_token" not in user_cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN verification_token VARCHAR(255)"))
             if "verification_token_expires_at" not in user_cols:

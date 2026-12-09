@@ -1,6 +1,6 @@
 import sys
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
@@ -36,13 +36,15 @@ def register_and_login(client: TestClient, role: str, prefix: str):
     })
     assert r.status_code == 201, f"Register failed: {r.text}"
 
+    db = SessionLocal()
+    u = db.query(User).filter(User.email == email).first()
+    u.is_verified = True
+    u.email_verification_status = "VERIFIED"
+    u.email_verified_at = datetime.now(timezone.utc)
     if role == "admin":
-        db = SessionLocal()
-        u = db.query(User).filter(User.email == email).first()
         u.role = "admin"
-        u.is_verified = True
-        db.commit()
-        db.close()
+    db.commit()
+    db.close()
 
     login = client.post("/api/auth/login", json={"email": email, "password": password})
     assert login.status_code == 200, f"Login failed: {login.text}"

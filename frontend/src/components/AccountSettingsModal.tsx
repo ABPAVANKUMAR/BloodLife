@@ -11,7 +11,6 @@ import {
   type User,
   deleteMyAccount,
   resendVerification,
-  devVerifyAccount,
 } from '../services/auth'
 
 interface AccountSettingsModalProps {
@@ -30,7 +29,7 @@ export default function AccountSettingsModal({
   const [confirmPhrase, setConfirmPhrase] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
-  const [isVerified, setIsVerified] = useState(user.is_verified)
+  const isVerified = user.is_verified
 
   const [resending, setResending] = useState(false)
   const [resendMessage, setResendMessage] = useState('')
@@ -55,20 +54,6 @@ export default function AccountSettingsModal({
       )
     } finally {
       setResending(false)
-    }
-  }
-
-  const handleDevVerify = async () => {
-    try {
-      await devVerifyAccount()
-      setIsVerified(true)
-      setResendMessage('Email successfully verified via development mode.')
-    } catch (err: unknown) {
-      const detail =
-        typeof err === 'object' && err !== null && 'response' in err
-          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
-          : undefined
-      setResendMessage(typeof detail === 'string' ? detail : 'Dev verification failed.')
     }
   }
 
@@ -172,17 +157,6 @@ export default function AccountSettingsModal({
                   {resending ? 'Sending...' : 'Send Verification Email'}
                 </button>
 
-                {import.meta.env.DEV && (
-                  <button
-                    type="button"
-                    onClick={() => void handleDevVerify()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-50"
-                    title="Development-only instant verification helper"
-                  >
-                    <CheckCircle2 size={13} className="text-emerald-600" />
-                    Dev Quick-Verify
-                  </button>
-                )}
               </div>
 
               {resendMessage && (

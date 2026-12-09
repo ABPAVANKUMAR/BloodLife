@@ -20,7 +20,7 @@ from app.schemas.donation_lifecycle import (
 from app.schemas.notification import (
     NotificationReadResponse
 )
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_verified_user
 from app.services.lifecycle_service import ACTIVE_CONTACT_EXCHANGE_STATUSES
 
 
@@ -40,7 +40,7 @@ router = APIRouter(
 )
 def get_my_notifications(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     notifications = (
         db.query(Notification)
@@ -112,7 +112,7 @@ def get_my_notifications(
 @router.get("/unread-count")
 def get_unread_notification_count(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     count = (
         db.query(Notification)
@@ -139,7 +139,7 @@ def get_unread_notification_count(
 def mark_notification_as_read(
     notification_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     notification = (
         db.query(Notification)
@@ -180,7 +180,7 @@ def mark_notification_as_read(
 @router.patch("/read-all")
 def mark_all_notifications_as_read(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_verified_user)
 ):
     now_utc = datetime.now(timezone.utc)
     db.query(Notification).filter(
