@@ -1,9 +1,9 @@
 
-import { useState } from 'react'
 import {
   Routes,
   Route,
   Link,
+  useLocation,
   useNavigate,
 } from 'react-router-dom'
 
@@ -16,8 +16,6 @@ import {
   ShieldCheck,
   Users,
   Droplets,
-  Menu,
-  X,
   Clock,
   CheckCircle,
   HandHeart,
@@ -32,6 +30,7 @@ import PrivacyPolicyPage from './pages/PrivacyPolicyPage'
 import TermsPage from './pages/TermsPage'
 import VerifyEmailPage from './pages/VerifyEmailPage'
 import ErrorBoundary from './components/ErrorBoundary'
+import PublicNavbar from './components/navigation/PublicNavbar'
 
 // --------------------------------------------------
 // HOME PAGE
@@ -39,23 +38,20 @@ import ErrorBoundary from './components/ErrorBoundary'
 
 function HomePage() {
   const navigate = useNavigate()
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   const scrollToSection = (id: string) => {
+    navigate(`/#${id}`)
     document.getElementById(id)?.scrollIntoView({
       behavior: 'smooth',
     })
-    setMobileMenuOpen(false)
   }
 
-  const openRegister = () => {
-    navigate('/login?mode=register')
-    setMobileMenuOpen(false)
+  const openRegister = (role: 'donor' | 'requester' = 'requester') => {
+    navigate(`/login?mode=register&role=${role}`)
   }
 
   const openLogin = () => {
     navigate('/login')
-    setMobileMenuOpen(false)
   }
 
   const bloodGroups = [
@@ -137,113 +133,7 @@ function HomePage() {
 
   return (
     <div className="min-h-screen bg-white text-slate-800">
-
-      {/* NAVBAR */}
-
-      <header className="sticky top-0 z-50 border-b border-slate-100 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 lg:px-8">
-
-          <button
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="flex items-center gap-2"
-          >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-600 text-white">
-              <Droplets size={25} />
-            </div>
-
-            <span className="text-2xl font-extrabold tracking-tight text-slate-900">
-              Blood<span className="text-red-600">Life</span>
-            </span>
-          </button>
-
-          <nav className="hidden items-center gap-8 md:flex">
-            <button
-              onClick={() => scrollToSection('home')}
-              className="text-sm font-medium text-slate-600 transition hover:text-red-600"
-            >
-              Home
-            </button>
-
-            <button
-              onClick={() => scrollToSection('about')}
-              className="text-sm font-medium text-slate-600 transition hover:text-red-600"
-            >
-              About
-            </button>
-
-            <button
-              onClick={() => scrollToSection('how-it-works')}
-              className="text-sm font-medium text-slate-600 transition hover:text-red-600"
-            >
-              How It Works
-            </button>
-
-            <button
-              onClick={() => scrollToSection('features')}
-              className="text-sm font-medium text-slate-600 transition hover:text-red-600"
-            >
-              Features
-            </button>
-          </nav>
-
-          <div className="hidden items-center gap-3 md:flex">
-            <button
-              onClick={openLogin}
-              className="rounded-lg px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
-            >
-              Log In
-            </button>
-
-            <button
-              onClick={openRegister}
-              className="rounded-lg bg-red-600 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-red-100 transition hover:bg-red-700"
-            >
-              Join BloodLife
-            </button>
-          </div>
-
-          <button
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="rounded-lg p-2 text-slate-700 md:hidden"
-            aria-label="Toggle navigation"
-          >
-            {mobileMenuOpen ? <X size={25} /> : <Menu size={25} />}
-          </button>
-        </div>
-
-        {mobileMenuOpen && (
-          <div className="border-t border-slate-100 bg-white px-5 py-5 md:hidden">
-            <div className="flex flex-col gap-4">
-              <button onClick={() => scrollToSection('home')} className="text-left font-medium">
-                Home
-              </button>
-              <button onClick={() => scrollToSection('about')} className="text-left font-medium">
-                About
-              </button>
-              <button onClick={() => scrollToSection('how-it-works')} className="text-left font-medium">
-                How It Works
-              </button>
-              <button onClick={() => scrollToSection('features')} className="text-left font-medium">
-                Features
-              </button>
-
-              <button
-                onClick={openLogin}
-                className="rounded-lg border border-slate-200 py-3 font-semibold"
-              >
-                Log In
-              </button>
-
-              <button
-                onClick={openRegister}
-                className="rounded-lg bg-red-600 py-3 font-semibold text-white"
-              >
-                Join BloodLife
-              </button>
-            </div>
-          </div>
-        )}
-      </header>
+      <PublicNavbar onSectionNavigate={scrollToSection} />
 
       {/* HERO */}
 
@@ -275,7 +165,7 @@ function HomePage() {
 
               <div className="mt-9 flex flex-col gap-4 sm:flex-row">
                 <button
-                  onClick={openRegister}
+                  onClick={() => openRegister('donor')}
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-7 py-4 font-semibold text-white shadow-lg shadow-red-200 transition hover:-translate-y-1 hover:bg-red-700"
                 >
                   Become a Donor
@@ -283,7 +173,7 @@ function HomePage() {
                 </button>
 
                 <button
-                  onClick={openRegister}
+                  onClick={() => openRegister('requester')}
                   className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-7 py-4 font-semibold text-slate-700 transition hover:border-red-200 hover:text-red-600"
                 >
                   Request Blood
@@ -537,7 +427,7 @@ function HomePage() {
               </p>
 
               <button
-                onClick={openRegister}
+                onClick={() => openRegister()}
                 className="mt-8 inline-flex items-center gap-2 rounded-xl bg-white px-8 py-4 font-bold text-red-600 transition hover:-translate-y-1 hover:bg-red-50"
               >
                 Get Started
@@ -550,7 +440,7 @@ function HomePage() {
 
       {/* FOOTER */}
 
-      <footer className="border-t border-slate-100 bg-slate-50">
+      <footer id="contact" className="scroll-mt-24 border-t border-slate-100 bg-slate-50">
         <div className="mx-auto max-w-7xl px-5 py-12 lg:px-8">
           <div className="grid gap-10 md:grid-cols-2">
             <div>
@@ -590,7 +480,7 @@ function HomePage() {
                 <button onClick={openLogin} className="text-sm text-slate-500 hover:text-red-600">
                   Log In
                 </button>
-                <button onClick={openRegister} className="text-sm text-slate-500 hover:text-red-600">
+                <button onClick={() => openRegister()} className="text-sm text-slate-500 hover:text-red-600">
                   Register
                 </button>
               </div>
@@ -610,14 +500,20 @@ function HomePage() {
 // APP ROUTES
 // --------------------------------------------------
 
+function AuthRoute() {
+  const location = useLocation()
+  return <AuthPage key={location.search} />
+}
+
 function App() {
   return (
     <ErrorBoundary>
       <Routes>
         <Route path="/" element={<HomePage />} />
-        <Route path="/login" element={<AuthPage />} />
+        <Route path="/login" element={<AuthRoute />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/donor" element={<DashboardPage />} />
+        <Route path="/admin" element={<DashboardPage />} />
         <Route path="/verify-certificate/:code" element={<PublicCertificatePage />} />
         <Route path="/verify-email" element={<VerifyEmailPage />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />

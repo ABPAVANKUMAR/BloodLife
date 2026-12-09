@@ -154,7 +154,7 @@ export default function RequesterTracking({
   const acceptedParts = participations.filter((p) => p.status === 'ACCEPTED')
 
   return (
-    <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+    <section id="my-requests" className="scroll-mt-24 mt-8 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <div className="flex items-center gap-2">

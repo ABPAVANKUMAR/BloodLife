@@ -60,7 +60,7 @@ export default function DonationHistory() {
   const totalUnits = history.reduce((acc, curr) => acc + (curr.units_donated || 1), 0)
 
   return (
-    <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+    <section id="donation-history" className="scroll-mt-24 mt-8 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
@@ -88,6 +88,7 @@ export default function DonationHistory() {
       </div>
 
       {/* Deferral / Clinical Eligibility Status Banner */}
+      <div id="eligibility" className="scroll-mt-24" />
       {deferral && (
         <div
           className={`mt-5 rounded-2xl p-4 text-xs leading-5 border ${
@@ -145,7 +146,7 @@ export default function DonationHistory() {
           <p className="text-[11px] text-slate-400">Blood units donated</p>
         </div>
 
-        <div className="col-span-2 sm:col-span-1 rounded-2xl border border-slate-100 bg-slate-50/70 p-4">
+        <div id="certificates" className="scroll-mt-24 col-span-2 sm:col-span-1 rounded-2xl border border-slate-100 bg-slate-50/70 p-4">
           <span className="text-xs text-slate-500 font-semibold uppercase tracking-wider">
             Recognition E-Certificates
           </span>

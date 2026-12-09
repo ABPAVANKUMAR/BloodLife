@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { AlertTriangle, CheckCircle2, Clock, RefreshCw, ShieldAlert } from 'lucide-react'
 import {
   getAccountAuditHistory,
@@ -22,6 +23,7 @@ const actionLabels: Record<AccountReviewAction, string> = {
 }
 
 export default function AdminAccountReviewCenter() {
+  const location = useLocation()
   const [accounts, setAccounts] = useState<AccountReviewItem[]>([])
   const [summary, setSummary] = useState<AccountReviewSummary | null>(null)
   const [audits, setAudits] = useState<Record<number, AccountAuditEntry[]>>({})
@@ -112,9 +114,31 @@ export default function AdminAccountReviewCenter() {
         ['Suspended accounts', summary.suspended_accounts],
       ]
     : []
+  const accountFilter = location.hash === '#admin-donors'
+    ? 'donor'
+    : location.hash === '#admin-requesters'
+      ? 'requester'
+      : location.hash === '#admin-restricted-donors'
+        ? 'restricted-donor'
+        : 'all'
+  const visibleAccounts = accounts.filter((account) => {
+    if (accountFilter === 'donor') return account.role === 'donor'
+    if (accountFilter === 'requester') return account.role === 'requester'
+    if (accountFilter === 'restricted-donor') {
+      return account.role === 'donor' && (!account.is_active || account.review_status === 'SUSPENDED')
+    }
+    return true
+  })
+  const accountAnchor = accountFilter === 'donor'
+    ? 'admin-donors'
+    : accountFilter === 'requester'
+      ? 'admin-requesters'
+      : accountFilter === 'restricted-donor'
+        ? 'admin-restricted-donors'
+        : undefined
 
   return (
-    <section className="rounded-2xl border border-violet-200 bg-white p-5 shadow-sm space-y-4">
+    <section id="admin-account-review" className="scroll-mt-24 rounded-2xl border border-violet-200 bg-white p-5 shadow-sm space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
@@ -158,7 +182,7 @@ export default function AdminAccountReviewCenter() {
         <p role="status" className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">{message}</p>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200">
+      <div id={accountAnchor} className="scroll-mt-24 overflow-x-auto rounded-xl border border-slate-200">
         <table className="w-full min-w-[900px] text-left text-[11px]">
           <thead className="bg-slate-50 text-slate-500">
             <tr>
@@ -170,7 +194,7 @@ export default function AdminAccountReviewCenter() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {accounts.map((account) => (
+            {visibleAccounts.map((account) => (
               <Fragment key={account.id}>
               <tr className="align-top">
                 <td className="px-3 py-3">
@@ -237,7 +261,7 @@ export default function AdminAccountReviewCenter() {
                 )}
               </Fragment>
             ))}
-            {!accounts.length && (
+            {!visibleAccounts.length && (
               <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-400">
                 {busy ? 'Loading accounts…' : <><AlertTriangle size={14} className="mr-1 inline" />No donor or requester accounts found.</>}
               </td></tr>
