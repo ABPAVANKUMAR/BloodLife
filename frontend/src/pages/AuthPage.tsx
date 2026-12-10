@@ -34,6 +34,7 @@ function AuthPage() {
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [termsAccepted, setTermsAccepted] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
 
   // Forgot password states
@@ -62,6 +63,11 @@ function AuthPage() {
       return
     }
 
+    if (mode === 'register' && !termsAccepted) {
+      setError('You must accept the Terms and Conditions and Privacy Policy to register.')
+      return
+    }
+
     setLoading(true)
 
     try {
@@ -71,9 +77,11 @@ function AuthPage() {
           email: email.trim(),
           password,
           role,
+          terms_accepted: termsAccepted,
+          terms_version: '1.0',
         })
 
-        setSuccess(`${registration.verification_message} Open the verification link before using donor or requester features. Email verification confirms mailbox control only.`)
+        setSuccess(`${registration.verification_message} Email mailbox ownership is not claimed by this approval status.`)
         setMode('login')
         setPassword('')
       } else if (mode === 'login') {
@@ -412,6 +420,28 @@ function AuthPage() {
                     </div>
                   </div>
                 </>
+              )}
+
+              {mode === 'register' && (
+                <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-xs text-slate-600">
+                  <input
+                    type="checkbox"
+                    required
+                    checked={termsAccepted}
+                    onChange={(event) => setTermsAccepted(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-red-600"
+                  />
+                  <span>
+                    I accept the{' '}
+                    <Link to="/terms" target="_blank" className="font-bold text-red-600 underline">
+                      Terms and Conditions
+                    </Link>{' '}
+                    and{' '}
+                    <Link to="/privacy" target="_blank" className="font-bold text-red-600 underline">
+                      Privacy Policy
+                    </Link>.
+                  </span>
+                </label>
               )}
 
               <button

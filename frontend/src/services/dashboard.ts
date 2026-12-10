@@ -36,6 +36,11 @@ export interface DonorProfile {
   is_available: boolean
   discovery_consent: boolean
   last_donation_date: string | null
+  date_of_birth?: string | null
+  gender?: string | null
+  state?: string | null
+  district?: string | null
+  pin_code?: string | null
 }
 
 export interface DonorProfileInput {
@@ -48,6 +53,11 @@ export interface DonorProfileInput {
   longitude?: number | null
   discovery_consent?: boolean
   last_donation_date?: string | null
+  date_of_birth?: string | null
+  gender?: string | null
+  state?: string | null
+  district?: string | null
+  pin_code?: string | null
 }
 
 // --------------------------------------------------

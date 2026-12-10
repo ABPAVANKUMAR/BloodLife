@@ -13,11 +13,11 @@ import {
 } from '../services/adminAccounts'
 
 const actionLabels: Record<AccountReviewAction, string> = {
-  request_verification: 'Request email verification',
   approve: 'Approve after review',
   reject: 'Reject account',
   suspend: 'Suspend account',
   restore: 'Restore account',
+  flag: 'Flag suspicious application',
   confirm_fraud: 'Confirm fraudulent request and suspend',
   confirm_violation: 'Confirm policy violation',
 }
@@ -59,15 +59,8 @@ export default function AdminAccountReviewCenter() {
     setBusy(true)
     setMessage('')
     try {
-      const result = await reviewAccount(account.id, action, reason.trim())
-      const notice = result.notification_delivery === 'smtp_unconfigured'
-        ? ' The account update email was not sent because SMTP is not configured.'
-        : result.notification_delivery === 'smtp_failure'
-          ? ' The account update email could not be delivered.'
-          : result.notification_delivery === 'dev_outbox_failure'
-            ? ' The account update notification could not be written to the development outbox.'
-            : ''
-      setMessage(`${actionLabels[action]} recorded for ${account.full_name}.${notice}`)
+      await reviewAccount(account.id, action, reason.trim())
+      setMessage(`${actionLabels[action]} recorded for ${account.full_name}. No email message was sent.`)
       await refresh()
       if (audits[account.id]) {
         const history = await getAccountAuditHistory(account.id)
@@ -204,10 +197,12 @@ export default function AdminAccountReviewCenter() {
                 </td>
                 <td className="px-3 py-3 text-slate-700">{account.email}</td>
                 <td className="px-3 py-3">
-                  <p className={account.is_verified ? 'text-emerald-700' : 'text-amber-700'}>
-                    {account.is_verified ? 'Email verified' : 'Email unverified'}
+                  <p className={account.account_approval_status === 'APPROVED' ? 'text-emerald-700' : 'text-amber-700'}>
+                    {account.account_approval_status || account.review_status}
                   </p>
-                  <p className="text-slate-500">{account.review_status}</p>
+                  <p className="text-slate-500">
+                    Email admin approved: {account.email_admin_approved ? 'Yes' : 'No'}
+                  </p>
                   {account.flagged_reason && <p className="mt-1 max-w-48 text-red-700">{account.flagged_reason}</p>}
                 </td>
                 <td className="px-3 py-3">
@@ -223,17 +218,13 @@ export default function AdminAccountReviewCenter() {
                 </td>
                 <td className="px-3 py-3">
                   <div className="flex max-w-64 flex-wrap gap-1.5">
-                    {!account.is_verified && (
-                      <button disabled={busy} onClick={() => void decide(account, 'request_verification')} className="rounded-md border px-2 py-1 disabled:opacity-50">
-                        Request verification
-                      </button>
-                    )}
                     <button disabled={busy} onClick={() => void decide(account, 'approve')} className="rounded-md border border-emerald-200 px-2 py-1 text-emerald-700 disabled:opacity-50">
                       <CheckCircle2 size={12} className="mr-1 inline" />Approve
                     </button>
                     <button disabled={busy} onClick={() => void decide(account, 'reject')} className="rounded-md border border-red-200 px-2 py-1 text-red-700 disabled:opacity-50">
                       Reject
                     </button>
+                    <button disabled={busy} onClick={() => void decide(account, 'flag')} className="rounded-md border border-amber-200 px-2 py-1 text-amber-800 disabled:opacity-50">Flag suspicious</button>
                     {account.is_active ? (
                       <>
                         <button disabled={busy} onClick={() => void decide(account, 'suspend')} className="rounded-md border border-amber-200 px-2 py-1 text-amber-800 disabled:opacity-50">Suspend</button>

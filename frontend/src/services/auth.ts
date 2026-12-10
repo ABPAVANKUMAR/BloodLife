@@ -5,6 +5,15 @@ export interface RegisterData {
   email: string
   password: string
   role: 'donor' | 'requester'
+  phone?: string
+  date_of_birth?: string
+  gender?: string
+  state?: string
+  district?: string
+  city?: string
+  pin_code?: string
+  terms_accepted: boolean
+  terms_version?: string
 }
 
 export interface LoginData {
@@ -24,6 +33,8 @@ export interface User {
   risk_score?: number
   risk_level?: string
   review_status?: string
+  account_approval_status?: string
+  email_admin_approved?: boolean
 }
 
 export interface LoginResponse {
@@ -113,17 +124,6 @@ export const resetPassword = async (token: string, newPassword: string): Promise
   return response.data
 }
 
-// Verify Email
-export const verifyEmail = async (token: string): Promise<MessageResponse> => {
-  const response = await api.get<MessageResponse>(`/api/auth/verify-email?token=${encodeURIComponent(token)}`)
-  return response.data
-}
-
-// Resend Verification Email
-export const resendVerification = async (): Promise<MessageResponse> => {
-  const response = await api.post<MessageResponse>('/api/auth/resend-verification')
-  return response.data
-}
 
 // Delete Account (Tenant cleanup & self-service erasure)
 export const deleteMyAccount = async (confirmPhrase: string): Promise<MessageResponse> => {

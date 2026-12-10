@@ -1,8 +1,9 @@
 
 from typing import Literal
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
+import re
 
 
 # User registration
@@ -13,6 +14,25 @@ class UserRegister(BaseModel):
 
     # Admin registration is intentionally not allowed
     role: Literal["donor", "requester"] = "requester"
+    phone: str | None = Field(default=None, max_length=20)
+    date_of_birth: date | None = None
+    gender: str | None = Field(default=None, max_length=30)
+    state: str | None = Field(default=None, max_length=100)
+    district: str | None = Field(default=None, max_length=100)
+    city: str | None = Field(default=None, max_length=100)
+    pin_code: str | None = Field(default=None, max_length=20)
+    terms_accepted: bool = False
+    terms_version: str = Field(default="1.0", max_length=30)
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        normalized = value.strip()
+        if not re.fullmatch(r"\+?[0-9][0-9\s-]{7,18}[0-9]", normalized):
+            raise ValueError("Enter a valid mobile number.")
+        return normalized
 
     @field_validator("email")
     @classmethod
@@ -44,6 +64,8 @@ class UserResponse(BaseModel):
     risk_score: int = 0
     risk_level: str = "LOW_RISK"
     review_status: str = "NOT_REQUIRED"
+    account_approval_status: str = "PENDING"
+    email_admin_approved: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

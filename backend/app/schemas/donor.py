@@ -19,6 +19,11 @@ class DonorProfileCreate(BaseModel):
     longitude: Optional[float] = Field(default=None, ge=-180, le=180)
     discovery_consent: bool = False
     last_donation_date: Optional[date] = None
+    date_of_birth: Optional[date] = None
+    gender: Optional[str] = Field(default=None, max_length=30)
+    state: Optional[str] = Field(default=None, max_length=100)
+    district: Optional[str] = Field(default=None, max_length=100)
+    pin_code: Optional[str] = Field(default=None, max_length=20)
 
 
 class DonorProfileUpdate(BaseModel):
@@ -32,6 +37,11 @@ class DonorProfileUpdate(BaseModel):
     discovery_consent: Optional[bool] = None
     is_available: Optional[bool] = None
     last_donation_date: Optional[date] = None
+    date_of_birth: Optional[date] = None
+    gender: Optional[str] = Field(default=None, max_length=30)
+    state: Optional[str] = Field(default=None, max_length=100)
+    district: Optional[str] = Field(default=None, max_length=100)
+    pin_code: Optional[str] = Field(default=None, max_length=20)
 
 
 class AvailabilityUpdate(BaseModel):
@@ -52,6 +62,11 @@ class DonorProfileResponse(BaseModel):
     is_available: bool
     discovery_consent: bool
     last_donation_date: Optional[date] = None
+    date_of_birth: Optional[date] = None
+    gender: Optional[str] = None
+    state: Optional[str] = None
+    district: Optional[str] = None
+    pin_code: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

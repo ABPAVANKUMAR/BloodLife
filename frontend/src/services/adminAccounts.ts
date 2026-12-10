@@ -30,6 +30,18 @@ export interface AccountReviewItem {
   verification_failed_attempts: number
   created_at: string
   account_reviewed_at: string | null
+  account_approval_status: string
+  email_admin_approved: boolean
+  phone?: string | null
+  date_of_birth?: string | null
+  gender?: string | null
+  state?: string | null
+  district?: string | null
+  city?: string | null
+  pin_code?: string | null
+  terms_accepted?: boolean
+  terms_accepted_at?: string | null
+  terms_version?: string | null
 }
 
 export interface AccountAuditEntry {
@@ -42,11 +54,11 @@ export interface AccountAuditEntry {
 }
 
 export type AccountReviewAction =
-  | 'request_verification'
   | 'approve'
   | 'reject'
   | 'suspend'
   | 'restore'
+  | 'flag'
   | 'confirm_fraud'
   | 'confirm_violation'
 

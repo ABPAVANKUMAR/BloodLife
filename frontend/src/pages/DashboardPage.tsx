@@ -26,7 +26,6 @@ import {
 import {
   getCurrentUser,
   logoutUser,
-  resendVerification,
   type User,
 } from '../services/auth'
 
@@ -92,8 +91,6 @@ function DashboardPage() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
 
   // Email verification feedback
-  const [emailResending, setEmailResending] = useState(false)
-  const [emailResendMessage, setEmailResendMessage] = useState('')
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -220,6 +217,11 @@ function DashboardPage() {
             longitude: profile.longitude,
             last_donation_date: profile.last_donation_date,
             discovery_consent: profile.discovery_consent,
+            date_of_birth: profile.date_of_birth,
+            gender: profile.gender,
+            state: profile.state,
+            district: profile.district,
+            pin_code: profile.pin_code,
           })
         } catch {
           setDonorProfile(null)
@@ -277,27 +279,6 @@ function DashboardPage() {
           setIsReportModalOpen(true)
         }
       })
-    }
-  }
-
-  const handleResendVerificationEmail = async () => {
-    setEmailResending(true)
-    setEmailResendMessage('')
-    try {
-      const res = await resendVerification()
-      setEmailResendMessage(res.message || 'Verification link sent to your email!')
-    } catch (err: unknown) {
-      const detail =
-        typeof err === 'object' && err !== null && 'response' in err
-          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
-          : undefined
-      setEmailResendMessage(
-        typeof detail === 'string'
-          ? detail
-          : 'Failed to send verification email. Please try again.'
-      )
-    } finally {
-      setEmailResending(false)
     }
   }
 
@@ -592,43 +573,25 @@ function DashboardPage() {
       onAnalytics={() => setIsAnalyticsOpen(true)}
     >
       <main className="mx-auto max-w-7xl space-y-8 py-3">
-        {/* EMAIL VERIFICATION NOTICE (Requirement 3) */}
+        {/* ACCOUNT APPROVAL NOTICE */}
         {user && !user.is_verified && (
           <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-2xs">
             <div className="flex items-start gap-3">
               <AlertTriangle size={20} className="text-amber-600 shrink-0 mt-0.5" />
               <div>
                 <h3 className="text-xs font-bold text-amber-900">
-                  Email Address Unverified
+                  Awaiting Administrator Approval
                 </h3>
                 <p className="mt-0.5 text-[11px] text-amber-800">
-                  Verify your email before using donor or requester features. Email verification confirms mailbox control, not identity or medical eligibility.
+                  Your account may use BloodLife after an administrator approves the registration. Mailbox ownership is not established by this approval.
                 </p>
-                {emailResendMessage && (
-                  <p className="mt-1 text-[11px] font-semibold text-amber-900">
-                    {emailResendMessage}
-                  </p>
-                )}
               </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleResendVerificationEmail()}
-                disabled={emailResending}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60 shadow-xs"
-              >
-                <Mail size={13} />
-                {emailResending ? 'Sending...' : 'Resend Verification Link'}
-              </button>
-
             </div>
           </section>
         )}
         {user?.review_status === 'UNDER_ADMIN_REVIEW' && (
           <section className="rounded-2xl border border-violet-200 bg-violet-50 p-4 text-xs text-violet-900">
-            Your account is under administrator review. A risk signal is not proof of fraud. Email verification is required before using donor or requester workflows.
+            Your account is under administrator review. A risk signal is not proof of fraud. Administrator approval is required before using donor or requester workflows.
           </section>
         )}
 
@@ -1123,6 +1086,13 @@ function DashboardPage() {
                   <p className="text-xs text-slate-500">
                     Manage your personal details, blood group, location coordinates, and donation availability.
                   </p>
+                  <p className="mt-1 text-xs font-bold text-emerald-700">
+                    Profile completion: {[
+                      form.full_name, form.phone, form.date_of_birth, form.gender,
+                      form.blood_group, form.state, form.district, form.city,
+                      form.locality, form.pin_code,
+                    ].filter(Boolean).length * 10}%
+                  </p>
                 </div>
               </div>
 
@@ -1208,6 +1178,32 @@ function DashboardPage() {
                     />
                   </div>
 
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Date of Birth</label>
+                    <input type="date" value={form.date_of_birth || ''} onChange={(e) => setForm({ ...form, date_of_birth: e.target.value || null })} className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500" />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Gender</label>
+                    <select value={form.gender || ''} onChange={(e) => setForm({ ...form, gender: e.target.value || null })} className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500">
+                      <option value="">Select gender</option>
+                      <option value="Female">Female</option>
+                      <option value="Male">Male</option>
+                      <option value="Non-binary">Non-binary</option>
+                      <option value="Prefer not to say">Prefer not to say</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">State</label>
+                    <input value={form.state || ''} onChange={(e) => setForm({ ...form, state: e.target.value })} className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500" />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">District</label>
+                    <input value={form.district || ''} onChange={(e) => setForm({ ...form, district: e.target.value })} className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500" />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">PIN Code</label>
+                    <input value={form.pin_code || ''} onChange={(e) => setForm({ ...form, pin_code: e.target.value })} maxLength={20} className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500" />
+                  </div>
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                       Last Blood Donation Date

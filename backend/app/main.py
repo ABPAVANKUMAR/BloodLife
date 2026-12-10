@@ -108,6 +108,21 @@ def migrate_database_schema():
                     u_cols = {c["name"] for c in insp.get_columns("users")}
                     for col_def in [
                         ("is_verified", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                        ("account_approval_status", "VARCHAR(30) NOT NULL DEFAULT 'PENDING'"),
+                        ("email_admin_approved", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                        ("terms_accepted", "BOOLEAN NOT NULL DEFAULT FALSE"),
+                        ("terms_accepted_at", "TIMESTAMPTZ"),
+                        ("terms_version", "VARCHAR(30)"),
+                        ("phone", "VARCHAR(20)"),
+                        ("date_of_birth", "DATE"),
+                        ("gender", "VARCHAR(30)"),
+                        ("state", "VARCHAR(100)"),
+                        ("district", "VARCHAR(100)"),
+                        ("city", "VARCHAR(100)"),
+                        ("pin_code", "VARCHAR(20)"),
+                        ("registration_ip", "VARCHAR(64)"),
+                        ("failed_login_attempts", "INTEGER NOT NULL DEFAULT 0"),
+                        ("last_failed_login_at", "TIMESTAMPTZ"),
                         ("email_verification_status", "VARCHAR(30) NOT NULL DEFAULT 'PENDING_VERIFICATION'"),
                         ("email_verified_at", "TIMESTAMPTZ"),
                         ("verification_token", "VARCHAR(255)"),
@@ -141,9 +156,36 @@ def migrate_database_schema():
                         "WHERE is_verified = TRUE AND email_verified_at IS NULL"
                     ))
                     conn.execute(text(
+                        "UPDATE users SET account_approval_status = 'APPROVED', "
+                        "email_admin_approved = TRUE "
+                        "WHERE role = 'admin' OR (is_active = TRUE AND "
+                        "(is_verified = TRUE OR review_status = 'APPROVED'))"
+                    ))
+                    conn.execute(text(
+                        "UPDATE users SET account_approval_status = 'REJECTED' "
+                        "WHERE review_status = 'REJECTED'"
+                    ))
+                    conn.execute(text(
+                        "UPDATE users SET account_approval_status = 'SUSPENDED', is_active = FALSE "
+                        "WHERE review_status = 'SUSPENDED'"
+                    ))
+                    conn.execute(text(
                         "CREATE INDEX IF NOT EXISTS ix_users_registration_fingerprint "
                         "ON users (registration_fingerprint)"
                     ))
+                if insp.has_table("donor_profiles"):
+                    dp_cols = {c["name"] for c in insp.get_columns("donor_profiles")}
+                    for col_name, col_type in [
+                        ("date_of_birth", "DATE"),
+                        ("gender", "VARCHAR(30)"),
+                        ("state", "VARCHAR(100)"),
+                        ("district", "VARCHAR(100)"),
+                        ("pin_code", "VARCHAR(20)"),
+                    ]:
+                        if col_name not in dp_cols:
+                            conn.execute(text(
+                                f"ALTER TABLE donor_profiles ADD COLUMN IF NOT EXISTS {col_name} {col_type}"
+                            ))
                 if insp.has_table("donation_participations"):
                     p_cols = {c["name"] for c in insp.get_columns("donation_participations")}
                     for col_name, col_type in [
@@ -196,6 +238,21 @@ def migrate_database_schema():
             if "is_verified" not in user_cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN is_verified BOOLEAN NOT NULL DEFAULT 0"))
             user_migrations = [
+                ("account_approval_status", "VARCHAR(30) NOT NULL DEFAULT 'PENDING'"),
+                ("email_admin_approved", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("terms_accepted", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("terms_accepted_at", "DATETIME"),
+                ("terms_version", "VARCHAR(30)"),
+                ("phone", "VARCHAR(20)"),
+                ("date_of_birth", "DATE"),
+                ("gender", "VARCHAR(30)"),
+                ("state", "VARCHAR(100)"),
+                ("district", "VARCHAR(100)"),
+                ("city", "VARCHAR(100)"),
+                ("pin_code", "VARCHAR(20)"),
+                ("registration_ip", "VARCHAR(64)"),
+                ("failed_login_attempts", "INTEGER NOT NULL DEFAULT 0"),
+                ("last_failed_login_at", "DATETIME"),
                 ("email_verification_status", "VARCHAR(30) NOT NULL DEFAULT 'PENDING_VERIFICATION'"),
                 ("email_verified_at", "DATETIME"),
                 ("verification_resend_count", "INTEGER NOT NULL DEFAULT 0"),
@@ -225,6 +282,20 @@ def migrate_database_schema():
                 "WHERE is_verified = 1 AND email_verified_at IS NULL"
             ))
             conn.execute(text(
+                "UPDATE users SET account_approval_status = 'APPROVED', "
+                "email_admin_approved = 1 "
+                "WHERE role = 'admin' OR (is_active = 1 AND "
+                "(is_verified = 1 OR review_status = 'APPROVED'))"
+            ))
+            conn.execute(text(
+                "UPDATE users SET account_approval_status = 'REJECTED' "
+                "WHERE review_status = 'REJECTED'"
+            ))
+            conn.execute(text(
+                "UPDATE users SET account_approval_status = 'SUSPENDED', is_active = 0 "
+                "WHERE review_status = 'SUSPENDED'"
+            ))
+            conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_users_registration_fingerprint "
                 "ON users (registration_fingerprint)"
             ))
@@ -238,6 +309,16 @@ def migrate_database_schema():
                 conn.execute(text("ALTER TABLE users ADD COLUMN reset_token VARCHAR(255)"))
             if "reset_token_expires_at" not in user_cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN reset_token_expires_at DATETIME"))
+            dp_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(donor_profiles)")).fetchall()]
+            for col_name, col_type in [
+                ("date_of_birth", "DATE"),
+                ("gender", "VARCHAR(30)"),
+                ("state", "VARCHAR(100)"),
+                ("district", "VARCHAR(100)"),
+                ("pin_code", "VARCHAR(20)"),
+            ]:
+                if col_name not in dp_cols:
+                    conn.execute(text(f"ALTER TABLE donor_profiles ADD COLUMN {col_name} {col_type}"))
 
             # Donation Participations table: check if REQUESTER_CONFIRMED is in table constraint
             res_part = conn.execute(text("PRAGMA table_info(donation_participations)")).fetchall()

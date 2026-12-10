@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import json
 from typing import List, Optional, Literal
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -14,12 +14,7 @@ from app.models.donation_record import DonationRecord
 from app.models.certificate import Certificate
 from app.models.account_audit_log import AccountAuditLog
 from app.core.dependencies import get_current_user
-from app.core.security import generate_secure_token
-from app.services.account_risk_service import update_user_risk, verification_token_hash
-from app.services.email_service import (
-    send_account_status_notification,
-    send_verification_email,
-)
+from app.services.account_risk_service import update_user_risk
 from app.scripts.backup_db import perform_database_backup
 from app.schemas.donation_lifecycle import (
     AdminDonationQueueItem,
@@ -43,7 +38,7 @@ class AdminRequestModerateInput(BaseModel):
 
 class AccountReviewDecisionInput(BaseModel):
     action: Literal[
-        "request_verification", "approve", "reject", "suspend", "restore",
+        "approve", "reject", "suspend", "restore", "flag",
         "confirm_fraud", "confirm_violation",
     ]
     reason: str = Field(min_length=3, max_length=500)
@@ -100,6 +95,16 @@ def get_account_review_summary(
             domains.add(domain)
 
     return {
+        "total_registered_accounts": accounts.count(),
+        "pending_approvals": accounts.filter(User.account_approval_status == "PENDING").count(),
+        "approved_accounts": accounts.filter(User.account_approval_status == "APPROVED").count(),
+        "rejected_accounts": accounts.filter(User.account_approval_status == "REJECTED").count(),
+        "suspended_accounts": accounts.filter(User.account_approval_status == "SUSPENDED").count(),
+        "donor_count": accounts.filter(User.role == "donor").count(),
+        "requester_count": accounts.filter(User.role == "requester").count(),
+        "fraud_alerts": accounts.filter(
+            (User.risk_score >= 20) | (User.review_status == "UNDER_ADMIN_REVIEW")
+        ).count(),
         "verified_accounts": accounts.filter(User.is_verified.is_(True)).count(),
         "unverified_accounts": accounts.filter(User.is_verified.is_(False)).count(),
         "under_review": accounts.filter(User.review_status == "UNDER_ADMIN_REVIEW").count(),
@@ -129,13 +134,29 @@ def get_account_review_summary(
 def get_account_review_queue(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    status_filter: Optional[str] = None,
+    flagged: Optional[bool] = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=250),
 ):
     require_admin(current_user)
+    query = db.query(User).filter(User.role.in_(["donor", "requester"]))
+    if status_filter:
+        normalized = status_filter.upper()
+        query = query.filter(
+            User.account_approval_status == normalized
+            if hasattr(User, "account_approval_status")
+            else User.review_status == normalized
+        )
+    if flagged:
+        query = query.filter(
+            (User.risk_score >= 20) | (User.review_status == "UNDER_ADMIN_REVIEW")
+        )
     users = (
-        db.query(User)
-        .filter(User.role.in_(["donor", "requester"]))
+        query
         .order_by(User.risk_score.desc(), User.created_at.desc())
-        .limit(250)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
         .all()
     )
     return [
@@ -156,6 +177,19 @@ def get_account_review_queue(
             "verification_failed_attempts": user.verification_failed_attempts,
             "created_at": user.created_at,
             "account_reviewed_at": user.account_reviewed_at,
+            "account_approval_status": getattr(user, "account_approval_status", "PENDING"),
+            "email_admin_approved": getattr(user, "email_admin_approved", False),
+            "phone": user.phone,
+            "date_of_birth": user.date_of_birth,
+            "gender": user.gender,
+            "state": user.state,
+            "district": user.district,
+            "city": user.city,
+            "pin_code": user.pin_code,
+            "terms_accepted": user.terms_accepted,
+            "terms_accepted_at": user.terms_accepted_at,
+            "terms_version": user.terms_version,
+            "created_at": user.created_at,
         }
         for user in users
     ]
@@ -178,48 +212,41 @@ def review_account(
 
     now = datetime.now(timezone.utc)
     action = data.action
-    if action == "request_verification":
-        if user.is_verified:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="This account's email is already verified.",
-            )
-        token = generate_secure_token()
-        user.verification_token = verification_token_hash(token)
-        user.verification_token_expires_at = now + timedelta(hours=1)
-        user.verification_sent_at = now
-        window_started_at = user.verification_resend_window_started_at
-        if window_started_at and window_started_at.tzinfo is None:
-            window_started_at = window_started_at.replace(tzinfo=timezone.utc)
-        if not window_started_at or (now - window_started_at).total_seconds() >= 86400:
-            user.verification_resend_window_started_at = now
-            user.verification_resend_count = 0
-        if (user.verification_resend_count or 0) >= 5:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Daily verification email limit reached for this account.",
-            )
-        user.verification_resend_count = (user.verification_resend_count or 0) + 1
-    elif action == "approve":
+    if action == "approve":
         user.review_status = "APPROVED"
+        user.account_approval_status = "APPROVED"
+        user.email_admin_approved = True
         user.is_active = True
+        user.is_verified = False
+        user.email_verification_status = "ADMIN_APPROVED"
         user.account_reviewed_at = now
         user.flagged_reason = None
         update_user_risk(user)
     elif action == "reject":
         user.review_status = "REJECTED"
+        user.account_approval_status = "REJECTED"
+        user.email_admin_approved = False
         user.is_active = False
         user.account_reviewed_at = now
         user.flagged_reason = data.reason.strip()
     elif action == "suspend":
         user.review_status = "SUSPENDED"
+        user.account_approval_status = "SUSPENDED"
+        user.email_admin_approved = False
         user.risk_level = "SUSPENDED"
         user.is_active = False
         user.account_reviewed_at = now
         user.flagged_reason = data.reason.strip()
+    elif action == "flag":
+        user.review_status = "UNDER_ADMIN_REVIEW"
+        user.account_reviewed_at = now
+        user.flagged_reason = data.reason.strip()
+        update_user_risk(user)
     elif action == "confirm_fraud":
         user.fraudulent_request_count = (user.fraudulent_request_count or 0) + 1
         user.review_status = "SUSPENDED"
+        user.account_approval_status = "SUSPENDED"
+        user.email_admin_approved = False
         user.is_active = False
         user.account_reviewed_at = now
         user.flagged_reason = data.reason.strip()
@@ -233,6 +260,8 @@ def review_account(
     else:
         user.is_active = True
         user.review_status = "APPROVED"
+        user.account_approval_status = "APPROVED"
+        user.email_admin_approved = True
         user.account_reviewed_at = now
         user.flagged_reason = None
         update_user_risk(user)
@@ -247,26 +276,6 @@ def review_account(
     db.commit()
     db.refresh(user)
 
-    notification_delivery = None
-    if action == "request_verification":
-        delivery = send_verification_email(user.email, user.full_name, token)
-        if not delivery.get("delivered"):
-            detail = (
-                "SMTP is not configured. Configure SMTP_HOST, SMTP_USER, and SMTP_PASSWORD before requesting verification."
-                if delivery.get("mode") == "smtp_unconfigured"
-                else "Verification email could not be delivered."
-            )
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
-        notification_delivery = delivery.get("mode")
-    else:
-        notification = send_account_status_notification(
-            user.email,
-            user.full_name,
-            action,
-            data.reason.strip(),
-        )
-        notification_delivery = notification.get("mode")
-
     return {
         "success": True,
         "user_id": user.id,
@@ -275,7 +284,7 @@ def review_account(
         "is_active": user.is_active,
         "risk_level": user.risk_level,
         "review_status": user.review_status,
-        "notification_delivery": notification_delivery,
+        "notification_delivery": None,
     }
 
 

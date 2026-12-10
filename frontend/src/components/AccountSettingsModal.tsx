@@ -2,15 +2,11 @@ import { useState } from 'react'
 import {
   X,
   UserRound,
-  AlertTriangle,
   Trash2,
-  Mail,
-  CheckCircle2,
 } from 'lucide-react'
 import {
   type User,
   deleteMyAccount,
-  resendVerification,
 } from '../services/auth'
 
 interface AccountSettingsModalProps {
@@ -29,33 +25,8 @@ export default function AccountSettingsModal({
   const [confirmPhrase, setConfirmPhrase] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
-  const isVerified = user.is_verified
-
-  const [resending, setResending] = useState(false)
-  const [resendMessage, setResendMessage] = useState('')
 
   if (!isOpen) return null
-
-  const handleResendVerification = async () => {
-    setResending(true)
-    setResendMessage('')
-    try {
-      const res = await resendVerification()
-      setResendMessage(res.message || 'Verification link has been sent.')
-    } catch (err: unknown) {
-      const detail =
-        typeof err === 'object' && err !== null && 'response' in err
-          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
-          : undefined
-      setResendMessage(
-        typeof detail === 'string'
-          ? detail
-          : 'Failed to send verification email. Please try again.'
-      )
-    } finally {
-      setResending(false)
-    }
-  }
 
   const handleDelete = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -130,42 +101,12 @@ export default function AccountSettingsModal({
           </div>
 
           <div className="flex items-center justify-between border-t border-slate-200/60 pt-3">
-            <span className="text-slate-400 font-semibold">Email Verification:</span>
-            {isVerified ? (
-              <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
-                <CheckCircle2 size={13} />
-                Verified
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 font-bold text-amber-700">
-                <AlertTriangle size={13} />
-                Unverified
-              </span>
-            )}
+            <span className="text-slate-400 font-semibold">Account Approval:</span>
+            <span className="font-bold text-slate-900">
+              {user.account_approval_status || 'PENDING'}
+            </span>
           </div>
 
-          {!isVerified && (
-            <div className="pt-2 space-y-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleResendVerification()}
-                  disabled={resending}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
-                >
-                  <Mail size={14} />
-                  {resending ? 'Sending...' : 'Send Verification Email'}
-                </button>
-
-              </div>
-
-              {resendMessage && (
-                <p className="text-[11px] font-medium text-slate-600">
-                  {resendMessage}
-                </p>
-              )}
-            </div>
-          )}
         </div>
 
         {/* DANGER ZONE - ACCOUNT DELETION */}

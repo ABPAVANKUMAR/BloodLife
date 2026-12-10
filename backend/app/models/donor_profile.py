@@ -49,6 +49,16 @@ class DonorProfile(Base):
 
     phone = Column(String(20), nullable=True)
 
+    date_of_birth = Column(Date, nullable=True)
+
+    gender = Column(String(30), nullable=True)
+
+    state = Column(String(100), nullable=True)
+
+    district = Column(String(100), nullable=True)
+
+    pin_code = Column(String(20), nullable=True)
+
     city = Column(String(100), nullable=False, index=True)
 
     locality = Column(String(150), nullable=True)
