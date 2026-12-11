@@ -664,7 +664,7 @@ function DashboardPage() {
                 ? 'Thank you for your willingness to donate blood and save lives.'
                 : user.role === 'admin'
                   ? 'Review account activity, donation verification, and platform health.'
-                  : 'Create blood requests, track accepted donors, and locate certified blood banks.'}
+                  : 'Create blood requests, track accepted donors, and locate blood-bank directories for independent verification.'}
             </p>
           </div>
 

@@ -464,9 +464,9 @@ def trigger_backup(
     try:
         if engine is not None and engine.dialect.name != "sqlite":
             return {
-                "success": True,
-                "message": "PostgreSQL cloud database uses automated Point-in-Time Recovery (PITR) and managed snapshots.",
-                "backup_file": "managed-postgresql-pitr"
+                "success": False,
+                "message": "A PostgreSQL backup was not executed. Use the deployment provider's verified backup/PITR procedure.",
+                "backup_file": None,
             }
         backup_path = perform_database_backup()
         return {
