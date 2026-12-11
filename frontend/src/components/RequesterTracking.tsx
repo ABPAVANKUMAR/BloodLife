@@ -124,10 +124,15 @@ export default function RequesterTracking({
     if (!window.confirm(`Cancel blood request #${reqId}? Pending donor invitations will be closed.`)) {
       return
     }
+    const cancellationReason = window.prompt('Required reason for cancellation:')
+    if (!cancellationReason?.trim()) {
+      setFeedback('A cancellation reason is required.')
+      return
+    }
     setActionLoading(true)
     setFeedback('')
     try {
-      await updateBloodRequestStatus(reqId, 'cancelled')
+      await updateBloodRequestStatus(reqId, 'cancelled', cancellationReason.trim())
       setFeedback(`Blood request #${reqId} has been cancelled.`)
       onRefreshRequests()
       void loadParticipations(reqId)

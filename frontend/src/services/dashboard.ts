@@ -29,6 +29,14 @@ export interface DonorProfile {
   email?: string | null
   blood_group: BloodGroup
   phone: string | null
+  profile_photo_url?: string | null
+  address?: string | null
+  preferred_contact_method?: 'phone' | 'sms' | 'email' | null
+  emergency_available?: boolean
+  availability_status?: 'AVAILABLE' | 'TEMPORARILY_UNAVAILABLE' | 'PERMANENTLY_UNAVAILABLE'
+  profile_completion_percentage?: number
+  verified_contact_status?: string
+  eligibility_status?: string
   city: string
   locality: string | null
   latitude: number | null
@@ -47,6 +55,11 @@ export interface DonorProfileInput {
   blood_group: BloodGroup
   full_name?: string | null
   phone?: string | null
+  profile_photo_url?: string | null
+  address?: string | null
+  preferred_contact_method?: 'phone' | 'sms' | 'email' | null
+  emergency_available?: boolean
+  availability_status?: 'AVAILABLE' | 'TEMPORARILY_UNAVAILABLE' | 'PERMANENTLY_UNAVAILABLE'
   city: string
   locality?: string | null
   latitude?: number | null
@@ -118,6 +131,7 @@ export interface BloodRequest {
   urgency: RequestUrgency
   status: RequestStatus
   notes: string | null
+  cancellation_reason?: string | null
   created_at: string
   updated_at: string
 }
@@ -176,10 +190,13 @@ export const updateDonorProfile = async (data: Partial<DonorProfileInput>) => {
   return response.data
 }
 
-export const updateDonorAvailability = async (is_available: boolean) => {
+export const updateDonorAvailability = async (
+  is_available: boolean,
+  availability_status?: 'AVAILABLE' | 'TEMPORARILY_UNAVAILABLE' | 'PERMANENTLY_UNAVAILABLE',
+) => {
   const response = await api.patch<DonorProfile>(
     '/api/donors/me/availability',
-    { is_available }
+    { is_available, availability_status }
   )
   return response.data
 }
@@ -254,9 +271,13 @@ export const createBloodRequest = async (data: BloodRequestInput) => {
 
 export const updateBloodRequestStatus = async (
   requestId: number,
-  status: 'matched' | 'fulfilled' | 'cancelled'
+  status: 'matched' | 'fulfilled' | 'cancelled',
+  cancellationReason?: string,
 ) => {
-  const response = await api.patch<BloodRequest>(`/api/requests/${requestId}/status`, { status })
+  const response = await api.patch<BloodRequest>(`/api/requests/${requestId}/status`, {
+    status,
+    cancellation_reason: cancellationReason,
+  })
   return response.data
 }
 

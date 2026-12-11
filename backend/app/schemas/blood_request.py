@@ -2,7 +2,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 # --------------------------------------------------
@@ -89,6 +89,13 @@ class BloodRequestStatusUpdate(BaseModel):
     status: Literal[
         "matched", "fulfilled", "cancelled"
     ]
+    cancellation_reason: str | None = Field(default=None, min_length=3, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_cancellation_reason(self):
+        if self.status == "cancelled" and (not self.cancellation_reason or not self.cancellation_reason.strip()):
+            raise ValueError("A cancellation reason is required")
+        return self
 
 
 # --------------------------------------------------
@@ -112,6 +119,7 @@ class BloodRequestResponse(BaseModel):
     urgency: Urgency
     status: RequestStatus
     notes: str | None
+    cancellation_reason: str | None = None
     created_at: datetime
     updated_at: datetime
 

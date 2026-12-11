@@ -51,6 +51,22 @@ def serialize_donor_profile(profile: DonorProfile, user: User) -> DonorProfileRe
         res.gender = user.gender
     if profile.phone is not None:
         res.phone = profile.phone
+    completed_fields = (
+        profile.blood_group,
+        profile.city,
+        profile.state,
+        profile.pin_code,
+        profile.date_of_birth,
+        profile.phone,
+        profile.address,
+        profile.last_donation_date,
+        profile.profile_photo_url,
+    )
+    res.profile_completion_percentage = round(sum(value is not None and value != "" for value in completed_fields) * 100 / len(completed_fields))
+    res.verified_contact_status = "UNVERIFIED"
+    if profile.phone and user.phone == profile.phone:
+        res.verified_contact_status = "PROFILE_PHONE_ON_FILE"
+    res.eligibility_status = "ELIGIBLE" if profile.is_available else "NOT_AVAILABLE"
     return res
 
 
@@ -99,8 +115,10 @@ def create_donor_profile(
             data_dict["latitude"] = coords[0]
             data_dict["longitude"] = coords[1]
 
+    availability_status = data_dict.get("availability_status", "AVAILABLE")
     new_profile = DonorProfile(
         user_id=current_user.id,
+        is_available=availability_status == "AVAILABLE",
         **data_dict
     )
 
@@ -206,6 +224,9 @@ def update_donor_profile(
     for field, value in update_data.items():
         setattr(profile, field, value)
 
+    if "availability_status" in update_data:
+        profile.is_available = profile.availability_status == "AVAILABLE"
+
     # If coordinates are still missing or city changed without explicit coords, auto-geocode
     if (profile.latitude is None or profile.longitude is None) and profile.city:
         coords = geocode_location(profile.city, profile.locality)
@@ -251,6 +272,13 @@ def update_donor_availability(
         )
 
     profile.is_available = availability_data.is_available
+    if availability_data.availability_status:
+        profile.availability_status = availability_data.availability_status
+        profile.is_available = availability_data.availability_status == "AVAILABLE"
+    elif availability_data.is_available:
+        profile.availability_status = "AVAILABLE"
+    else:
+        profile.availability_status = "TEMPORARILY_UNAVAILABLE"
 
     try:
         db.commit()

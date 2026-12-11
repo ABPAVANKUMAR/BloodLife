@@ -111,6 +111,11 @@ function DashboardPage() {
     longitude: null,
     last_donation_date: null,
     discovery_consent: false,
+    profile_photo_url: null,
+    address: null,
+    preferred_contact_method: null,
+    emergency_available: false,
+    availability_status: 'AVAILABLE',
   })
 
   const [requestForm, setRequestForm] = useState<BloodRequestInput>({
@@ -222,6 +227,11 @@ function DashboardPage() {
             state: profile.state,
             district: profile.district,
             pin_code: profile.pin_code,
+            profile_photo_url: profile.profile_photo_url,
+            address: profile.address,
+            preferred_contact_method: profile.preferred_contact_method,
+            emergency_available: profile.emergency_available,
+            availability_status: profile.availability_status,
           })
         } catch {
           setDonorProfile(null)
@@ -341,6 +351,11 @@ function DashboardPage() {
         longitude: form.longitude ?? undefined,
         last_donation_date: form.last_donation_date || null,
         discovery_consent: form.discovery_consent,
+        profile_photo_url: form.profile_photo_url?.trim() || null,
+        address: form.address?.trim() || null,
+        preferred_contact_method: form.preferred_contact_method,
+        emergency_available: form.emergency_available,
+        availability_status: form.availability_status,
       }
 
       const savedProfile = donorProfile
@@ -363,6 +378,11 @@ function DashboardPage() {
         longitude: savedProfile.longitude,
         last_donation_date: savedProfile.last_donation_date,
         discovery_consent: savedProfile.discovery_consent,
+        profile_photo_url: savedProfile.profile_photo_url,
+        address: savedProfile.address,
+        preferred_contact_method: savedProfile.preferred_contact_method,
+        emergency_available: savedProfile.emergency_available,
+        availability_status: savedProfile.availability_status,
       })
 
       setProfileMessage('Your donor profile has been saved successfully.')
@@ -1151,6 +1171,40 @@ function DashboardPage() {
                         className="w-full rounded-xl border border-slate-200 py-2.5 pl-9 pr-3 text-sm outline-none focus:border-red-500"
                       />
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Address</label>
+                    <input value={form.address || ''} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="Street and landmark" className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500" />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Profile Photo URL</label>
+                    <input type="url" value={form.profile_photo_url || ''} onChange={(e) => setForm({ ...form, profile_photo_url: e.target.value || null })} placeholder="https://approved-storage.example/photo.jpg" className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500" />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Preferred Contact Method</label>
+                    <select value={form.preferred_contact_method || ''} onChange={(e) => setForm({ ...form, preferred_contact_method: (e.target.value || null) as DonorProfileInput['preferred_contact_method'] })} className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500">
+                      <option value="">Select preference</option>
+                      <option value="phone">Phone call</option>
+                      <option value="sms">SMS</option>
+                      <option value="email">Email</option>
+                    </select>
+                  </div>
+
+                  <label className="flex items-center gap-3 rounded-xl border border-slate-200 px-3.5 py-3 text-xs font-semibold text-slate-700">
+                    <input type="checkbox" checked={Boolean(form.emergency_available)} onChange={(e) => setForm({ ...form, emergency_available: e.target.checked })} className="h-4 w-4 accent-red-600" />
+                    Available for emergency requests
+                  </label>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Availability Status</label>
+                    <select value={form.availability_status || 'AVAILABLE'} onChange={(e) => setForm({ ...form, availability_status: e.target.value as DonorProfileInput['availability_status'] })} className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500">
+                      <option value="AVAILABLE">Available</option>
+                      <option value="TEMPORARILY_UNAVAILABLE">Temporarily Unavailable</option>
+                      <option value="PERMANENTLY_UNAVAILABLE">Permanently Unavailable</option>
+                    </select>
                   </div>
 
                   <div>

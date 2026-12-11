@@ -398,6 +398,7 @@ def update_request_status(
     blood_request.status = status_data.status
 
     if status_data.status == "cancelled":
+        blood_request.cancellation_reason = status_data.cancellation_reason.strip()
         now_utc = datetime.now(timezone.utc)
         db.query(DonationParticipation).filter(
             DonationParticipation.request_id == blood_request.id,

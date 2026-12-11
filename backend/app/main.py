@@ -104,6 +104,8 @@ def migrate_database_schema():
                         conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS required_date DATE"))
                     if "contact_phone" not in br_cols:
                         conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS contact_phone VARCHAR(30)"))
+                    if "cancellation_reason" not in br_cols:
+                        conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS cancellation_reason VARCHAR(500)"))
                 if insp.has_table("users"):
                     u_cols = {c["name"] for c in insp.get_columns("users")}
                     for col_def in [
@@ -205,6 +207,11 @@ def migrate_database_schema():
                         ("state", "VARCHAR(100)"),
                         ("district", "VARCHAR(100)"),
                         ("pin_code", "VARCHAR(20)"),
+                        ("profile_photo_url", "VARCHAR(500)"),
+                        ("address", "VARCHAR(300)"),
+                        ("availability_status", "VARCHAR(30) NOT NULL DEFAULT 'AVAILABLE'"),
+                        ("preferred_contact_method", "VARCHAR(20)"),
+                        ("emergency_available", "BOOLEAN NOT NULL DEFAULT FALSE"),
                     ]:
                         if col_name not in dp_cols:
                             conn.execute(text(
@@ -255,7 +262,8 @@ def migrate_database_schema():
                 conn.execute(text("ALTER TABLE blood_requests ADD COLUMN required_date DATE"))
             if "contact_phone" not in cols:
                 conn.execute(text("ALTER TABLE blood_requests ADD COLUMN contact_phone VARCHAR(30)"))
-
+            if "cancellation_reason" not in cols:
+                conn.execute(text("ALTER TABLE blood_requests ADD COLUMN cancellation_reason VARCHAR(500)"))
             # Users table: is_verified, verification_token, reset_token, reset_token_expires_at
             res_user = conn.execute(text("PRAGMA table_info(users)")).fetchall()
             user_cols = [r[1] for r in res_user]
@@ -386,6 +394,11 @@ def migrate_database_schema():
                 ("state", "VARCHAR(100)"),
                 ("district", "VARCHAR(100)"),
                 ("pin_code", "VARCHAR(20)"),
+                ("profile_photo_url", "VARCHAR(500)"),
+                ("address", "VARCHAR(300)"),
+                ("availability_status", "VARCHAR(30) NOT NULL DEFAULT 'AVAILABLE'"),
+                ("preferred_contact_method", "VARCHAR(20)"),
+                ("emergency_available", "BOOLEAN NOT NULL DEFAULT 0"),
             ]:
                 if col_name not in dp_cols:
                     conn.execute(text(f"ALTER TABLE donor_profiles ADD COLUMN {col_name} {col_type}"))

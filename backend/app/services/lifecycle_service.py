@@ -18,6 +18,7 @@ from app.models.certificate import Certificate
 from app.models.deferral_policy import DeferralPolicy
 from app.models.donation_audit_log import DonationAuditLog
 from app.services.matching_service import find_compatible_donors
+from app.services.compatibility_service import is_red_blood_cell_compatible
 from app.services.certificate_service import (
     generate_unique_certificate_number,
     generate_verification_code,
@@ -349,6 +350,16 @@ def donor_accept_request(
         DonorProfile.id == part.donor_id
     ).first()
     if donor_profile:
+        if not donor_profile.is_available or getattr(donor_profile, "availability_status", "AVAILABLE") != "AVAILABLE":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This donor profile is not currently available for matching.",
+            )
+        if not is_red_blood_cell_compatible(donor_profile.blood_group, blood_req.blood_group):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This donor blood group is not red blood cell compatible with the request.",
+            )
         eligibility = calculate_donor_eligibility(db, donor_profile)
         if not eligibility["is_currently_eligible"]:
             raise HTTPException(

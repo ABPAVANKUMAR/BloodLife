@@ -97,6 +97,8 @@ class BloodRequest(Base):
 
     notes = Column(String(500), nullable=True)
 
+    cancellation_reason = Column(String(500), nullable=True)
+
     created_at = Column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
