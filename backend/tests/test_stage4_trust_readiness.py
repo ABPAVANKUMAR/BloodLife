@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 
@@ -7,6 +8,7 @@ from app.core.rate_limiter import RateLimiterMiddleware
 from app.core.security import hash_password
 from app.db.database import SessionLocal
 from app.models.user import User
+from app.models.blood_request import BloodRequest
 
 create_tables()
 migrate_database_schema()
@@ -70,6 +72,44 @@ def test_scheduled_request_validation_and_duplicate_prevention():
 
         duplicate = client.post("/api/requests", headers=headers, json=payload)
         assert duplicate.status_code == 409
+
+
+def test_expired_request_is_closed_and_cannot_be_accepted():
+    RateLimiterMiddleware.reset()
+    with TestClient(app) as client:
+        _, donor_headers = create_approved_user(client, "donor", "ExpiredDonor")
+        _, requester_headers = create_approved_user(client, "requester", "ExpiredRequester")
+
+        client.post("/api/donors/me", headers=donor_headers, json={
+            "blood_group": "O+",
+            "phone": "+919444444444",
+            "city": "Bengaluru",
+            "discovery_consent": True,
+        })
+        created = client.post("/api/requests", headers=requester_headers, json={
+            "blood_group": "O+",
+            "hospital_name": "Expiry Hospital",
+            "city": "Bengaluru",
+            "urgency": "normal",
+        })
+        assert created.status_code == 201
+        request_id = created.json()["id"]
+
+        db = SessionLocal()
+        blood_request = db.query(BloodRequest).filter_by(id=request_id).first()
+        blood_request.expires_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db.commit()
+        db.close()
+
+        open_requests = client.get("/api/requests", headers=donor_headers)
+        assert open_requests.status_code == 200
+        assert all(item["id"] != request_id for item in open_requests.json())
+
+        notifications = client.get("/api/notifications", headers=donor_headers).json()
+        participation_id = next((item["participation_id"] for item in notifications if item["request_id"] == request_id), None)
+        if participation_id:
+            accepted = client.post(f"/api/lifecycle/participations/{participation_id}/accept", headers=donor_headers)
+            assert accepted.status_code == 409
 
 
 def test_notification_preferences_are_database_backed():

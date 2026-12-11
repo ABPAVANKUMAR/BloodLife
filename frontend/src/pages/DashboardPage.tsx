@@ -742,7 +742,7 @@ function DashboardPage() {
         </section>
 
         {/* DONOR DASHBOARD: REQUEST RESPONSES, PROFILE & HISTORY */}
-        {isDonor && user?.is_verified && (
+        {isDonor && user?.is_active && user?.account_approval_status === 'APPROVED' && (
           <div className="space-y-8">
             {/* DONOR EMERGENCY REQUESTS & RESPONSE WORKSPACE */}
             <section id="donor-requests" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
@@ -1377,7 +1377,7 @@ function DashboardPage() {
         )}
 
         {/* REQUESTER DASHBOARD: BROADCAST & TRACKING */}
-        {!isDonor && user?.role !== 'admin' && user?.is_verified && (
+        {!isDonor && user?.role !== 'admin' && user?.is_active && user?.account_approval_status === 'APPROVED' && (
           <div className="space-y-8">
             <section id="request-blood" className="scroll-mt-24 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
               <div className="flex items-center gap-3">

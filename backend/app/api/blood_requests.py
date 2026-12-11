@@ -48,6 +48,29 @@ router = APIRouter(
 # FIND DONORS AND CREATE NOTIFICATIONS
 # --------------------------------------------------
 
+def expire_request_if_needed(db: Session, blood_request: BloodRequest) -> bool:
+    expires_at = blood_request.expires_at
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if (
+        blood_request.status in ("open", "matched")
+        and expires_at is not None
+        and expires_at <= datetime.now(timezone.utc)
+    ):
+        blood_request.status = "cancelled"
+        blood_request.cancellation_reason = "Request expired automatically"
+        blood_request.updated_at = datetime.now(timezone.utc)
+        db.query(DonationParticipation).filter(
+            DonationParticipation.request_id == blood_request.id,
+            DonationParticipation.status == "PENDING",
+        ).update({
+            DonationParticipation.status: "CANCELLED",
+            DonationParticipation.cancelled_at: datetime.now(timezone.utc),
+        })
+        return True
+    return False
+
+
 def process_request_matches(
     db: Session,
     blood_request: BloodRequest,
@@ -263,12 +286,18 @@ def get_open_requests(
     ).all()
 
     safe_results = []
+    expired_any = False
     for req in rows:
+        if expire_request_if_needed(db, req):
+            expired_any = True
+            continue
         item = BloodRequestResponse.model_validate(req)
         # Never expose requester contact phone publicly before donor acceptance
         if req.requester_id != current_user.id and current_user.role != "admin":
             item.contact_phone = None
         safe_results.append(item)
+    if expired_any:
+        db.commit()
     return safe_results
 
 
@@ -341,6 +370,10 @@ def get_request_matches(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You cannot view matches for another user's request"
         )
+
+    if expire_request_if_needed(db, blood_request):
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This blood request has expired")
 
     if blood_request.status not in ("open", "matched"):
         raise HTTPException(

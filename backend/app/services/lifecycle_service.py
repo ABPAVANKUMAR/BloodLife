@@ -361,6 +361,16 @@ def donor_accept_request(
             detail="This blood request is already closed, cancelled, or fulfilled"
         )
 
+    expires_at = blood_req.expires_at
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at is not None and expires_at <= datetime.now(timezone.utc):
+        blood_req.status = "cancelled"
+        blood_req.cancellation_reason = "Request expired automatically"
+        blood_req.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This blood request has expired")
+
     if blood_req.requester_id == donor_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
