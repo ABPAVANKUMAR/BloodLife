@@ -18,7 +18,9 @@ from app.schemas.donation_lifecycle import (
     RequestSummary
 )
 from app.schemas.notification import (
-    NotificationReadResponse
+    NotificationReadResponse,
+    NotificationPreferences,
+    NotificationPreferencesUpdate,
 )
 from app.core.dependencies import get_verified_user
 from app.services.lifecycle_service import ACTIVE_CONTACT_EXCHANGE_STATUSES
@@ -192,3 +194,37 @@ def mark_all_notifications_as_read(
     })
     db.commit()
     return {"message": "All notifications marked as read"}
+
+
+@router.get("/preferences", response_model=NotificationPreferences)
+def get_notification_preferences(
+    current_user: User = Depends(get_verified_user),
+):
+    return NotificationPreferences(
+        notification_account_updates=current_user.notification_account_updates,
+        notification_request_updates=current_user.notification_request_updates,
+        notification_match_updates=current_user.notification_match_updates,
+    )
+
+
+@router.patch("/preferences", response_model=NotificationPreferences)
+def update_notification_preferences(
+    data: NotificationPreferencesUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_verified_user),
+):
+    for field in (
+        "notification_account_updates",
+        "notification_request_updates",
+        "notification_match_updates",
+    ):
+        value = getattr(data, field)
+        if value is not None:
+            setattr(current_user, field, value)
+    db.commit()
+    db.refresh(current_user)
+    return NotificationPreferences(
+        notification_account_updates=current_user.notification_account_updates,
+        notification_request_updates=current_user.notification_request_updates,
+        notification_match_updates=current_user.notification_match_updates,
+    )

@@ -1,5 +1,7 @@
 
 from datetime import datetime, timedelta, timezone
+import re
+import secrets
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -12,6 +14,7 @@ from app.models.donor_profile import DonorProfile
 from app.models.notification import Notification
 from app.models.wbc_record import WBCRecord
 from app.models.donation_participation import DonationParticipation
+from app.models.account_audit_log import AccountAuditLog
 
 from app.schemas.auth import (
     UserRegister,
@@ -22,7 +25,8 @@ from app.schemas.auth import (
     ForgotPasswordRequest,
     ResetPasswordRequest,
     AccountDeleteRequest,
-    MessageResponse
+    MessageResponse,
+    InformationSubmissionRequest,
 )
 
 from app.core.security import (
@@ -30,14 +34,10 @@ from app.core.security import (
     verify_password,
     create_access_token,
     revoke_token,
-    generate_secure_token
+    decode_access_token,
+    is_token_revoked,
 )
 
-from app.services.email_service import (
-    send_password_reset_email,
-    send_verification_email,
-)
-from app.core.config import settings
 from app.services.account_risk_service import (
     domain_can_receive_email,
     recent_registration_count,
@@ -69,6 +69,11 @@ def register_user(
     request: Request,
     db: Session = Depends(get_db)
 ):
+    if not user_data.terms_accepted:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="You must accept the Terms and Conditions and Privacy Policy to register.",
+        )
     existing_user = db.query(User).filter(
         func.lower(User.email) == user_data.email
     ).first()
@@ -79,8 +84,24 @@ def register_user(
             detail="Registration could not be completed with the provided details."
         )
 
+    if user_data.phone:
+        phone_owner = db.query(User).filter(User.phone == user_data.phone.strip()).first()
+        if phone_owner:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Registration could not be completed with the provided details.",
+            )
+        profile_owner = db.query(DonorProfile).filter(
+            DonorProfile.phone == user_data.phone.strip()
+        ).first()
+        if profile_owner:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Registration could not be completed with the provided details.",
+            )
+
     now = datetime.now(timezone.utc)
-    verification_token = generate_secure_token()
+    registration_reference = f"BL-{secrets.token_hex(16).upper()}"
     fingerprint = registration_fingerprint(
         request.client.host if request.client else None
     )
@@ -90,11 +111,24 @@ def register_user(
         email=user_data.email,
         hashed_password=hash_password(user_data.password),
         role=user_data.role,
-        email_verification_status="PENDING_VERIFICATION",
-        verification_token=verification_token_hash(verification_token),
-        verification_token_expires_at=now + timedelta(hours=1),
-        verification_sent_at=now,
+        account_approval_status="PENDING",
+        email_admin_approved=False,
+        email_verification_status="NOT_REVIEWED",
         is_verified=False,
+        is_active=False,
+        registration_reference=registration_reference,
+        profile_completion_status="PENDING_REVIEW",
+        terms_accepted=True,
+        terms_accepted_at=now,
+        terms_version=user_data.terms_version,
+        phone=user_data.phone,
+        date_of_birth=user_data.date_of_birth,
+        gender=user_data.gender,
+        state=user_data.state,
+        district=user_data.district,
+        city=user_data.city,
+        pin_code=user_data.pin_code,
+        registration_ip=request.client.host if request.client else None,
         registration_fingerprint=fingerprint,
     )
     mail_domain_configured = domain_can_receive_email(user_data.email)
@@ -116,22 +150,27 @@ def register_user(
             detail="Registration could not be completed with the provided details."
         )
 
-    delivery = send_verification_email(new_user.email, new_user.full_name, verification_token)
-    if not delivery.get("delivered"):
-        if delivery.get("mode") == "smtp_unconfigured":
-            detail = "Account created but email verification could not be sent: SMTP is not configured. Configure SMTP_HOST, SMTP_USER, and SMTP_PASSWORD, then sign in and request a new verification email."
-        else:
-            detail = "Account created but email verification could not be delivered. Please sign in later and request a new verification email."
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=detail,
-        )
+    # Internal admin notification: no email or third-party delivery is used.
+    admins = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).all()
+    for admin in admins:
+        existing = db.query(Notification).filter(
+            Notification.recipient_user_id == admin.id,
+            Notification.request_id.is_(None),
+            Notification.notification_type == "account_application",
+            Notification.title == f"New account application {registration_reference}",
+        ).first()
+        if not existing:
+            db.add(Notification(
+                recipient_user_id=admin.id,
+                request_id=None,
+                notification_type="account_application",
+                title=f"New account application {registration_reference}",
+                message=f"{new_user.full_name} submitted a {new_user.role} registration for administrator review.",
+                is_read=False,
+            ))
+    db.commit()
 
-    delivery_message = (
-        "Account created. SMTP is not configured; verification is available in the local development outbox."
-        if delivery.get("mode") == "dev_outbox"
-        else "Account created. A verification link has been sent to your email address."
-    )
+    delivery_message = "Registration submitted. Your account is awaiting administrator approval."
     return {
         "id": new_user.id,
         "full_name": new_user.full_name,
@@ -145,12 +184,76 @@ def register_user(
         "risk_level": new_user.risk_level,
         "review_status": new_user.review_status,
         "verification_message": delivery_message,
+        "account_approval_status": new_user.account_approval_status,
+        "email_admin_approved": new_user.email_admin_approved,
+        "registration_reference": new_user.registration_reference,
+        "created_at": new_user.created_at,
+        "profile_completion_status": new_user.profile_completion_status,
     }
 
 
 # --------------------------------------------------
 # LOGIN USER
 # --------------------------------------------------
+
+@router.get("/account-status/{registration_reference}")
+def get_registration_status(registration_reference: str, db: Session = Depends(get_db)):
+    user = db.query(User).filter(
+        User.registration_reference == registration_reference.strip().upper()
+    ).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Registration reference was not found.",
+        )
+    return {
+        "registration_reference": user.registration_reference,
+        "submitted_at": user.created_at,
+        "account_type": user.role,
+        "account_status": user.account_approval_status,
+        "email_review_status": user.email_verification_status,
+        "profile_completion_status": user.profile_completion_status,
+        "information_request": user.account_information_request,
+        "rejection_reason": user.flagged_reason if user.account_approval_status == "REJECTED" else None,
+    }
+
+
+@router.post("/submit-information")
+def submit_requested_information(
+    data: InformationSubmissionRequest,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    if credentials is not None:
+        if credentials.scheme.lower() != "bearer" or is_token_revoked(credentials.credentials):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+        try:
+            payload = decode_access_token(credentials.credentials)
+            user_id = int(payload.get("sub"))
+        except Exception:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired access token")
+        user = db.query(User).filter(User.id == user_id).first()
+    else:
+        registration_reference = (data.registration_reference or "").strip().upper()
+        if not re.fullmatch(r"BL-[A-F0-9]{32}", registration_reference):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="A valid registration reference is required")
+        user = db.query(User).filter(User.registration_reference == registration_reference).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
+    if user.profile_completion_status != "NEEDS_INFORMATION":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="There is no outstanding information request for this account.")
+    user.profile_completion_status = "SUBMITTED"
+    user.account_information_submitted_at = datetime.now(timezone.utc)
+    db.add(AccountAuditLog(
+        actor_user_id=user.id,
+        target_user_id=user.id,
+        action="INFORMATION_SUBMITTED",
+        reason=data.information.strip(),
+        created_at=datetime.now(timezone.utc),
+    ))
+    db.commit()
+    return {"success": True, "message": "The additional information was submitted for review."}
+
 
 @router.post(
     "/login",
@@ -168,17 +271,42 @@ def login_user(
         login_data.password,
         user.hashed_password
     ):
+        if user:
+            user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
+            user.last_failed_login_at = datetime.now(timezone.utc)
+            update_user_risk(user)
+            db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
         )
 
+    approval_status = getattr(user, "account_approval_status", None) or (
+        "APPROVED" if user.role == "admin" else "PENDING"
+    )
+    if approval_status == "PENDING":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account is awaiting administrator approval.",
+        )
+    if approval_status == "REJECTED":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account registration was rejected.",
+        )
+    if approval_status == "SUSPENDED":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account has been suspended.",
+        )
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password"
+            detail="Your account is inactive.",
         )
 
+    user.failed_login_attempts = 0
+    db.commit()
     token = create_access_token(user.id)
 
     return {
@@ -236,45 +364,31 @@ def forgot_password(
     data: ForgotPasswordRequest,
     db: Session = Depends(get_db)
 ):
-    if settings.ENVIRONMENT.lower() == "production" and not all((
-        settings.SMTP_HOST,
-        settings.SMTP_USER,
-        settings.SMTP_PASSWORD,
-    )):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Password reset email is unavailable because SMTP is not configured. Please contact support.",
-        )
-
-    user = db.query(User).filter(User.email == data.email).first()
-
-    # Always return success message to prevent user enumeration
-    if not user:
-        return MessageResponse(
-            message="If an account with that email exists, password reset instructions have been dispatched.",
-            success=True
-        )
-
-    token = generate_secure_token()
-    user.reset_token = token
-    user.reset_token_expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
-    db.commit()
-
-    delivery = send_password_reset_email(user.email, user.full_name, token)
-    if not delivery.get("delivered"):
-        detail = (
-            "Password reset email could not be delivered. Please try again later."
-            if delivery.get("mode") != "smtp_unconfigured"
-            else "Password reset email is unavailable because SMTP is not configured. Please contact support."
-        )
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=detail,
-        )
-
+    normalized_email = data.email.strip().lower()
+    user = db.query(User).filter(func.lower(User.email) == normalized_email).first()
+    if user:
+        now = datetime.now(timezone.utc)
+        db.add(AccountAuditLog(
+            actor_user_id=0,
+            target_user_id=user.id,
+            action="RECOVERY_REQUESTED",
+            reason="Administrator-assisted password recovery requested. No email was sent.",
+            created_at=now,
+        ))
+        admins = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).all()
+        for admin in admins:
+            db.add(Notification(
+                recipient_user_id=admin.id,
+                request_id=None,
+                notification_type="recovery_request",
+                title=f"Password recovery request - {user.registration_reference or user.email}",
+                message="A registered account requested administrator-assisted password recovery.",
+                is_read=False,
+            ))
+        db.commit()
     return MessageResponse(
-        message="If an account with that email exists, password reset instructions have been dispatched to your email address.",
-        success=True
+        message="Your recovery request was recorded for administrator review. BloodLife does not send password-reset email.",
+        success=True,
     )
 
 
@@ -290,177 +404,23 @@ def reset_password(
     data: ResetPasswordRequest,
     db: Session = Depends(get_db)
 ):
+    token_hash = verification_token_hash(data.token)
+    user = db.query(User).filter(User.reset_token == token_hash).first()
     now = datetime.now(timezone.utc)
-    user = db.query(User).filter(
-        User.reset_token == data.token,
-        User.reset_token_expires_at > now
-    ).first()
-
-    if not user:
+    if not user or not user.reset_token_expires_at or user.reset_token_expires_at <= now:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired password reset token."
+            detail="This password reset token is invalid or has expired.",
         )
-
     user.hashed_password = hash_password(data.new_password)
     user.reset_token = None
     user.reset_token_expires_at = None
+    user.failed_login_attempts = 0
+    user.last_failed_login_at = None
     db.commit()
-
     return MessageResponse(
-        message="Password has been successfully updated. You may now log in with your new credentials.",
-        success=True
-    )
-
-
-# --------------------------------------------------
-# VERIFY EMAIL
-# --------------------------------------------------
-
-@router.get(
-    "/verify-email",
-    response_model=MessageResponse
-)
-def verify_email(
-    token: str = Query(..., description="Email verification token"),
-    db: Session = Depends(get_db)
-):
-    clean_token = token.strip()
-    if not clean_token:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No verification token was provided."
-        )
-
-    token_digest = verification_token_hash(clean_token)
-    user = db.query(User).filter(User.verification_token == token_digest).first()
-
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This verification link is invalid or has already been used. Please log in and request a new link if your account is unverified."
-        )
-
-    if user.is_verified:
-        return MessageResponse(
-            message="Your email address is already verified. You can proceed to use BloodLife.",
-            success=True
-        )
-
-    now = datetime.now(timezone.utc)
-    expires_at = user.verification_token_expires_at
-    if expires_at and expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
-    if not expires_at or expires_at < now:
-        user.verification_failed_attempts = (user.verification_failed_attempts or 0) + 1
-        user.last_verification_attempt = now
-        update_user_risk(user)
-        db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This verification link has expired. Verification links are valid for 1 hour. Please log in to your account and request a new verification link."
-        )
-
-    user.is_verified = True
-    user.email_verification_status = "VERIFIED"
-    user.email_verified_at = now
-    user.last_verification_attempt = now
-    user.verification_token = None
-    user.verification_token_expires_at = None
-    update_user_risk(user)
-    db.commit()
-
-    return MessageResponse(
-        message="Email address successfully verified! Your BloodLife account is fully confirmed.",
-        success=True
-    )
-
-
-# --------------------------------------------------
-# RESEND EMAIL VERIFICATION (COOLDOWN & RATE LIMITED)
-# --------------------------------------------------
-
-@router.post(
-    "/resend-verification",
-    response_model=MessageResponse
-)
-def resend_verification(
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    if current_user.is_verified:
-        return MessageResponse(
-            message="Your account is already verified.",
-            success=True
-        )
-
-    now = datetime.now(timezone.utc)
-    window_started_at = current_user.verification_resend_window_started_at
-    if window_started_at and window_started_at.tzinfo is None:
-        window_started_at = window_started_at.replace(tzinfo=timezone.utc)
-    if not window_started_at or (now - window_started_at).total_seconds() >= 86400:
-        current_user.verification_resend_window_started_at = now
-        current_user.verification_resend_count = 0
-    if (current_user.verification_resend_count or 0) >= 5:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Daily verification email limit reached. Please try again later.",
-            headers={"Retry-After": "86400"},
-        )
-
-    # 60-second resend cooldown check
-    if current_user.verification_sent_at:
-        sent_at = current_user.verification_sent_at
-        if sent_at.tzinfo is None:
-            sent_at = sent_at.replace(tzinfo=timezone.utc)
-        elapsed = (now - sent_at).total_seconds()
-        if elapsed < 60:
-            remaining = int(60 - elapsed) + 1
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Please wait {remaining} seconds before requesting another verification email.",
-                headers={"Retry-After": str(remaining)}
-            )
-
-    new_token = generate_secure_token()
-    current_user.verification_token = verification_token_hash(new_token)
-    current_user.verification_token_expires_at = now + timedelta(hours=1)
-    current_user.verification_sent_at = now
-    current_user.verification_resend_count = (current_user.verification_resend_count or 0) + 1
-    db.commit()
-
-    delivery = send_verification_email(current_user.email, current_user.full_name, new_token)
-    if not delivery.get("delivered"):
-        detail = (
-            "SMTP is not configured. Configure SMTP_HOST, SMTP_USER, and SMTP_PASSWORD before requesting verification."
-            if delivery.get("mode") == "smtp_unconfigured"
-            else "Verification email could not be delivered. Please try again later."
-        )
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=detail,
-        )
-
-    return MessageResponse(
-        message="A verification link has been sent to your email address. Please check your inbox and click the link to verify your account.",
-        success=True
-    )
-
-
-# --------------------------------------------------
-# SECURE DEVELOPMENT-ONLY VERIFICATION MECHANISM
-# --------------------------------------------------
-
-@router.post(
-    "/dev-verify",
-    response_model=MessageResponse
-)
-def dev_verify_current_user(
-    current_user: User = Depends(get_current_user),
-):
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="Email verification requires using the secure link sent to your registered email address.",
+        message="Your password was reset securely. This reset link cannot be reused.",
+        success=True,
     )
 
 

@@ -1,11 +1,14 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { AlertTriangle, CheckCircle2, Clock, RefreshCw, ShieldAlert } from 'lucide-react'
+import { getAdminReports, resolveAdminReport, type AbuseReport } from '../services/reports'
 import {
   getAccountAuditHistory,
   getAccountReviewQueue,
   getAccountReviewSummary,
+  requestAccountInformation,
   reviewAccount,
+  reviewAccountEmail,
   type AccountAuditEntry,
   type AccountReviewAction,
   type AccountReviewItem,
@@ -13,11 +16,11 @@ import {
 } from '../services/adminAccounts'
 
 const actionLabels: Record<AccountReviewAction, string> = {
-  request_verification: 'Request email verification',
   approve: 'Approve after review',
   reject: 'Reject account',
   suspend: 'Suspend account',
   restore: 'Restore account',
+  flag: 'Flag suspicious application',
   confirm_fraud: 'Confirm fraudulent request and suspend',
   confirm_violation: 'Confirm policy violation',
 }
@@ -27,6 +30,7 @@ export default function AdminAccountReviewCenter() {
   const [accounts, setAccounts] = useState<AccountReviewItem[]>([])
   const [summary, setSummary] = useState<AccountReviewSummary | null>(null)
   const [audits, setAudits] = useState<Record<number, AccountAuditEntry[]>>({})
+  const [reports, setReports] = useState<AbuseReport[]>([])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
@@ -34,12 +38,14 @@ export default function AdminAccountReviewCenter() {
     setBusy(true)
     setMessage('')
     try {
-      const [nextSummary, nextAccounts] = await Promise.all([
+      const [nextSummary, nextAccounts, nextReports] = await Promise.all([
         getAccountReviewSummary(),
         getAccountReviewQueue(),
+        getAdminReports(),
       ])
       setSummary(nextSummary)
       setAccounts(nextAccounts)
+      setReports(nextReports)
     } catch (error) {
       console.error('Unable to load account review center:', error)
       setMessage('Unable to load account review data. Please retry.')
@@ -59,15 +65,8 @@ export default function AdminAccountReviewCenter() {
     setBusy(true)
     setMessage('')
     try {
-      const result = await reviewAccount(account.id, action, reason.trim())
-      const notice = result.notification_delivery === 'smtp_unconfigured'
-        ? ' The account update email was not sent because SMTP is not configured.'
-        : result.notification_delivery === 'smtp_failure'
-          ? ' The account update email could not be delivered.'
-          : result.notification_delivery === 'dev_outbox_failure'
-            ? ' The account update notification could not be written to the development outbox.'
-            : ''
-      setMessage(`${actionLabels[action]} recorded for ${account.full_name}.${notice}`)
+      await reviewAccount(account.id, action, reason.trim())
+      setMessage(`${actionLabels[action]} recorded for ${account.full_name}. No email message was sent.`)
       await refresh()
       if (audits[account.id]) {
         const history = await getAccountAuditHistory(account.id)
@@ -79,6 +78,75 @@ export default function AdminAccountReviewCenter() {
           ? (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
           : undefined
       setMessage(typeof detail === 'string' ? detail : 'The account review action failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reviewEmail = async (
+    account: AccountReviewItem,
+    action: 'review_pending' | 'reviewed' | 'verified_manually' | 'rejected',
+  ) => {
+    const evidenceNote = window.prompt(
+      action === 'verified_manually'
+        ? 'Record how mailbox ownership was independently confirmed.'
+        : 'Record the email review evidence or reason.',
+    )
+    if (evidenceNote === null) return
+
+    const method = action === 'reviewed' || action === 'verified_manually'
+      ? window.prompt('Review method (for example, in-person confirmation):') || undefined
+      : undefined
+
+    setBusy(true)
+    setMessage('')
+    try {
+      await reviewAccountEmail(account.id, action, evidenceNote, evidenceNote, method)
+      setMessage(`Email review recorded for ${account.full_name}. No email was sent.`)
+      await refresh()
+    } catch (error) {
+      const detail =
+        typeof error === 'object' && error !== null && 'response' in error
+          ? (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined
+      setMessage(typeof detail === 'string' ? detail : 'The email review action failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const requestInformation = async (account: AccountReviewItem) => {
+    const message = window.prompt(`What additional information is needed from ${account.full_name}?`)
+    if (!message?.trim()) return
+
+    setBusy(true)
+    setMessage('')
+    try {
+      await requestAccountInformation(account.id, message.trim())
+      setMessage(`Information request recorded for ${account.full_name}. No email was sent.`)
+      await refresh()
+    } catch (error) {
+      const detail =
+        typeof error === 'object' && error !== null && 'response' in error
+          ? (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined
+      setMessage(typeof detail === 'string' ? detail : 'The information request failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const resolveReport = async (report: AbuseReport, action: 'resolve' | 'dismiss') => {
+    const resolution = window.prompt(`Required ${action} resolution reason:`)
+    if (!resolution?.trim()) return
+    setBusy(true)
+    setMessage('')
+    try {
+      await resolveAdminReport(report.id, action, resolution.trim())
+      setMessage(`Report #${report.id} marked ${action === 'resolve' ? 'resolved' : 'dismissed'} with an audit entry.`)
+      await refresh()
+    } catch {
+      setMessage('The report action could not be completed.')
     } finally {
       setBusy(false)
     }
@@ -171,6 +239,28 @@ export default function AdminAccountReviewCenter() {
         </div>
       )}
 
+      {reports.length > 0 && (
+        <div className="rounded-xl border border-red-200 p-3">
+          <p className="text-xs font-bold text-red-800">Trust and Safety Reports</p>
+          <div className="mt-2 space-y-2">
+            {reports.map((report) => (
+              <div key={report.id} className="flex flex-col gap-2 rounded-lg bg-slate-50 p-3 text-xs sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <p className="font-bold text-slate-800">#{report.id} · {report.category} · {report.status}</p>
+                  <p className="mt-1 text-slate-600">{report.description}</p>
+                </div>
+                {(report.status === 'OPEN' || report.status === 'UNDER_REVIEW') && (
+                  <div className="flex gap-2">
+                    <button type="button" disabled={busy} onClick={() => void resolveReport(report, 'resolve')} className="rounded-md border border-emerald-200 px-2 py-1 text-emerald-700">Resolve</button>
+                    <button type="button" disabled={busy} onClick={() => void resolveReport(report, 'dismiss')} className="rounded-md border border-slate-300 px-2 py-1 text-slate-700">Dismiss</button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {summary?.suspicious_email_domains.length ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px]">
           <p className="font-bold text-amber-900">Suspicious email domains (signals only)</p>
@@ -202,12 +292,18 @@ export default function AdminAccountReviewCenter() {
                   <p className="capitalize text-slate-500">{account.role} · #{account.id}</p>
                   {!account.is_active && <p className="font-bold text-red-600">Inactive / suspended</p>}
                 </td>
-                <td className="px-3 py-3 text-slate-700">{account.email}</td>
+                <td className="px-3 py-3 text-slate-700">
+                  <p>{account.email}</p>
+                  <p className="mt-1 text-slate-500">Email: {account.email_verification_status || 'NOT_REVIEWED'}</p>
+                  {account.email_review_method && <p className="text-slate-500">Method: {account.email_review_method}</p>}
+                </td>
                 <td className="px-3 py-3">
-                  <p className={account.is_verified ? 'text-emerald-700' : 'text-amber-700'}>
-                    {account.is_verified ? 'Email verified' : 'Email unverified'}
+                  <p className={account.account_approval_status === 'APPROVED' ? 'text-emerald-700' : 'text-amber-700'}>
+                    {account.account_approval_status || account.review_status}
                   </p>
-                  <p className="text-slate-500">{account.review_status}</p>
+                  <p className="text-slate-500">
+                    Email admin approved: {account.email_admin_approved ? 'Yes' : 'No'}
+                  </p>
                   {account.flagged_reason && <p className="mt-1 max-w-48 text-red-700">{account.flagged_reason}</p>}
                 </td>
                 <td className="px-3 py-3">
@@ -223,17 +319,25 @@ export default function AdminAccountReviewCenter() {
                 </td>
                 <td className="px-3 py-3">
                   <div className="flex max-w-64 flex-wrap gap-1.5">
-                    {!account.is_verified && (
-                      <button disabled={busy} onClick={() => void decide(account, 'request_verification')} className="rounded-md border px-2 py-1 disabled:opacity-50">
-                        Request verification
-                      </button>
-                    )}
                     <button disabled={busy} onClick={() => void decide(account, 'approve')} className="rounded-md border border-emerald-200 px-2 py-1 text-emerald-700 disabled:opacity-50">
                       <CheckCircle2 size={12} className="mr-1 inline" />Approve
+                    </button>
+                    <button disabled={busy} onClick={() => void reviewEmail(account, 'reviewed')} className="rounded-md border border-blue-200 px-2 py-1 text-blue-700 disabled:opacity-50">
+                      Review email
+                    </button>
+                    <button disabled={busy} onClick={() => void reviewEmail(account, 'verified_manually')} className="rounded-md border border-emerald-200 px-2 py-1 text-emerald-700 disabled:opacity-50">
+                      Confirm email
+                    </button>
+                    <button disabled={busy} onClick={() => void reviewEmail(account, 'rejected')} className="rounded-md border border-red-200 px-2 py-1 text-red-700 disabled:opacity-50">
+                      Reject email
+                    </button>
+                    <button disabled={busy} onClick={() => void requestInformation(account)} className="rounded-md border border-amber-200 px-2 py-1 text-amber-800 disabled:opacity-50">
+                      Request details
                     </button>
                     <button disabled={busy} onClick={() => void decide(account, 'reject')} className="rounded-md border border-red-200 px-2 py-1 text-red-700 disabled:opacity-50">
                       Reject
                     </button>
+                    <button disabled={busy} onClick={() => void decide(account, 'flag')} className="rounded-md border border-amber-200 px-2 py-1 text-amber-800 disabled:opacity-50">Flag suspicious</button>
                     {account.is_active ? (
                       <>
                         <button disabled={busy} onClick={() => void decide(account, 'suspend')} className="rounded-md border border-amber-200 px-2 py-1 text-amber-800 disabled:opacity-50">Suspend</button>

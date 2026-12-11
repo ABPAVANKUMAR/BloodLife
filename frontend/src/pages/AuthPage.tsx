@@ -10,14 +10,12 @@ import {
   ArrowRight,
   Droplet,
   ShieldCheck,
-  KeyRound,
   RotateCcw,
 } from 'lucide-react'
 import {
   loginUser,
   registerUser,
   forgotPassword,
-  resetPassword,
 } from '../services/auth'
 
 type AuthMode = 'login' | 'register' | 'forgot_password'
@@ -34,12 +32,13 @@ function AuthPage() {
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [phone, setPhone] = useState('')
+  const [city, setCity] = useState('')
+  const [state, setState] = useState('')
+  const [pinCode, setPinCode] = useState('')
+  const [termsAccepted, setTermsAccepted] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
 
-  // Forgot password states
-  const [resetToken, setResetToken] = useState('')
-  const [newPassword, setNewPassword] = useState('')
-  const [resetStep, setResetStep] = useState<'request' | 'submit'>('request')
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -62,6 +61,11 @@ function AuthPage() {
       return
     }
 
+    if (mode === 'register' && !termsAccepted) {
+      setError('You must accept the Terms and Conditions and Privacy Policy to register.')
+      return
+    }
+
     setLoading(true)
 
     try {
@@ -71,11 +75,15 @@ function AuthPage() {
           email: email.trim(),
           password,
           role,
+          phone: phone.trim() || undefined,
+          city: city.trim() || undefined,
+          state: state.trim() || undefined,
+          pin_code: pinCode.trim() || undefined,
+          terms_accepted: termsAccepted,
+          terms_version: '1.0',
         })
-
-        setSuccess(`${registration.verification_message} Open the verification link before using donor or requester features. Email verification confirms mailbox control only.`)
-        setMode('login')
-        setPassword('')
+        localStorage.setItem('bloodlife_registration_reference', registration.registration_reference)
+        navigate('/account-under-review')
       } else if (mode === 'login') {
         const result = await loginUser({
           email: email.trim(),
@@ -90,23 +98,8 @@ function AuthPage() {
               : '/dashboard'
         )
       } else if (mode === 'forgot_password') {
-        if (resetStep === 'request') {
-          const res = await forgotPassword(email.trim())
-          setSuccess(res.message || 'Reset instructions have been generated. Enter token below.')
-          setResetStep('submit')
-        } else {
-          if (newPassword.length < 8) {
-            setError('New password must contain at least 8 characters.')
-            setLoading(false)
-            return
-          }
-          const res = await resetPassword(resetToken.trim(), newPassword)
-          setSuccess(res.message || 'Password successfully reset! You can now log in.')
-          setMode('login')
-          setResetStep('request')
-          setResetToken('')
-          setNewPassword('')
-        }
+        const res = await forgotPassword(email.trim())
+        setSuccess(res.message)
       }
     } catch (err: unknown) {
       const message =
@@ -122,6 +115,9 @@ function AuthPage() {
           ? message
           : 'Unable to connect to BloodLife. Please check your credentials and try again.'
       )
+      if (typeof message === 'string' && message.toLowerCase().includes('awaiting administrator approval')) {
+        navigate('/account-under-review')
+      }
     } finally {
       setLoading(false)
     }
@@ -185,7 +181,7 @@ function AuthPage() {
                 ? 'Welcome back!'
                 : mode === 'register'
                   ? 'Create your account'
-                  : 'Reset your password'}
+                  : 'Administrator-assisted recovery'}
             </h2>
 
             <p className="mt-2 text-xs text-slate-500">
@@ -193,7 +189,7 @@ function AuthPage() {
                 ? 'Sign in to access your donor history or emergency blood requests.'
                 : mode === 'register'
                   ? 'Join as a donor or emergency requester to save lives.'
-                  : 'Enter your registered email to receive password reset instructions.'}
+                  : 'Submit a recovery request for review by a BloodLife administrator.'}
             </p>
 
             {/* MODE SWITCHER */}
@@ -305,12 +301,30 @@ function AuthPage() {
                       ))}
                     </div>
                   </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">Phone number *</label>
+                      <input required type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98765 43210" className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-xs outline-none focus:border-red-500" />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">PIN code *</label>
+                      <input required value={pinCode} onChange={(e) => setPinCode(e.target.value)} minLength={3} maxLength={20} placeholder="560001" className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-xs outline-none focus:border-red-500" />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">City *</label>
+                      <input required value={city} onChange={(e) => setCity(e.target.value)} maxLength={100} placeholder="Bengaluru" className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-xs outline-none focus:border-red-500" />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">State *</label>
+                      <input required value={state} onChange={(e) => setState(e.target.value)} maxLength={100} placeholder="Karnataka" className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-xs outline-none focus:border-red-500" />
+                    </div>
+                  </div>
                 </>
               )}
 
               {/* EMAIL FIELD */}
-              {mode !== 'forgot_password' || resetStep === 'request' ? (
-                <div>
+              <div>
                   <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                     Email Address *
                   </label>
@@ -325,8 +339,7 @@ function AuthPage() {
                       className="w-full rounded-xl border border-slate-200 py-3 pl-10 pr-4 text-xs outline-none focus:border-red-500 focus:ring-2 focus:ring-red-100"
                     />
                   </div>
-                </div>
-              ) : null}
+              </div>
 
               {/* PASSWORD FIELD (FOR LOGIN & REGISTER) */}
               {mode !== 'forgot_password' && (
@@ -342,7 +355,6 @@ function AuthPage() {
                           setMode('forgot_password')
                           setError('')
                           setSuccess('')
-                          setResetStep('request')
                         }}
                         className="text-[11px] font-semibold text-red-600 hover:text-red-700"
                       >
@@ -374,44 +386,26 @@ function AuthPage() {
                 </div>
               )}
 
-              {/* FORGOT PASSWORD: STEP 2 (TOKEN & NEW PASSWORD) */}
-              {mode === 'forgot_password' && resetStep === 'submit' && (
-                <>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      Reset Security Token *
-                    </label>
-                    <div className="relative">
-                      <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
-                      <input
-                        type="text"
-                        required
-                        value={resetToken}
-                        onChange={(e) => setResetToken(e.target.value)}
-                        placeholder="Paste verification token"
-                        className="w-full rounded-xl border border-slate-200 py-3 pl-10 pr-4 text-xs font-mono outline-none focus:border-red-500"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      New Password *
-                    </label>
-                    <div className="relative">
-                      <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
-                      <input
-                        type="password"
-                        required
-                        minLength={8}
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        placeholder="Minimum 8 characters"
-                        className="w-full rounded-xl border border-slate-200 py-3 pl-10 pr-4 text-xs outline-none focus:border-red-500"
-                      />
-                    </div>
-                  </div>
-                </>
+              {mode === 'register' && (
+                <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-xs text-slate-600">
+                  <input
+                    type="checkbox"
+                    required
+                    checked={termsAccepted}
+                    onChange={(event) => setTermsAccepted(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-red-600"
+                  />
+                  <span>
+                    I accept the{' '}
+                    <Link to="/terms" target="_blank" className="font-bold text-red-600 underline">
+                      Terms and Conditions
+                    </Link>{' '}
+                    and{' '}
+                    <Link to="/privacy" target="_blank" className="font-bold text-red-600 underline">
+                      Privacy Policy
+                    </Link>.
+                  </span>
+                </label>
               )}
 
               <button
@@ -431,10 +425,8 @@ function AuthPage() {
                     <span>Create Free Account</span>
                     <ArrowRight size={15} />
                   </>
-                ) : resetStep === 'request' ? (
-                  <span>Generate Reset Instructions</span>
                 ) : (
-                  <span>Update Password</span>
+                  <span>Submit Recovery Request</span>
                 )}
               </button>
             </form>

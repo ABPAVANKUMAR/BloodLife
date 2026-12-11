@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import (
     APIRouter,
     Depends,
@@ -47,6 +47,29 @@ router = APIRouter(
 # --------------------------------------------------
 # FIND DONORS AND CREATE NOTIFICATIONS
 # --------------------------------------------------
+
+def expire_request_if_needed(db: Session, blood_request: BloodRequest) -> bool:
+    expires_at = blood_request.expires_at
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if (
+        blood_request.status in ("open", "matched")
+        and expires_at is not None
+        and expires_at <= datetime.now(timezone.utc)
+    ):
+        blood_request.status = "cancelled"
+        blood_request.cancellation_reason = "Request expired automatically"
+        blood_request.updated_at = datetime.now(timezone.utc)
+        db.query(DonationParticipation).filter(
+            DonationParticipation.request_id == blood_request.id,
+            DonationParticipation.status == "PENDING",
+        ).update({
+            DonationParticipation.status: "CANCELLED",
+            DonationParticipation.cancelled_at: datetime.now(timezone.utc),
+        })
+        return True
+    return False
+
 
 def process_request_matches(
     db: Session,
@@ -131,6 +154,24 @@ def create_blood_request(
             detail="Latitude and longitude must both be provided or both be omitted"
         )
 
+    duplicate = (
+        db.query(BloodRequest)
+        .filter(
+            BloodRequest.requester_id == current_user.id,
+            BloodRequest.status.in_(["open", "matched"]),
+            BloodRequest.blood_group == request_data.blood_group,
+            BloodRequest.component_type == request_data.component_type,
+            BloodRequest.hospital_name.ilike(request_data.hospital_name.strip()),
+            BloodRequest.city.ilike(request_data.city.strip()),
+        )
+        .first()
+    )
+    if duplicate:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A similar active blood request already exists (request #{duplicate.id}).",
+        )
+
     req_payload = request_data.model_dump()
     if req_payload.get("latitude") is None and req_payload.get("longitude") is None:
         coords = geocode_location(req_payload.get("city"), req_payload.get("locality"))
@@ -138,8 +179,10 @@ def create_blood_request(
             req_payload["latitude"] = coords[0]
             req_payload["longitude"] = coords[1]
 
+    expires_at = datetime.now(timezone.utc) + (timedelta(days=7) if req_payload.get("request_classification") == "SCHEDULED" else timedelta(hours=72))
     new_request = BloodRequest(
         requester_id=current_user.id,
+        expires_at=expires_at,
         **req_payload
     )
 
@@ -149,11 +192,8 @@ def create_blood_request(
         db.refresh(new_request)
 
         # Record donor matches, participations, and notifications consistently
-        process_request_matches(
-            db=db,
-            blood_request=new_request,
-            radius_km=25
-        )
+        if new_request.component_type == "RED_BLOOD_CELLS":
+            process_request_matches(db=db, blood_request=new_request, radius_km=25)
 
         db.commit()
         db.refresh(new_request)
@@ -246,12 +286,18 @@ def get_open_requests(
     ).all()
 
     safe_results = []
+    expired_any = False
     for req in rows:
+        if expire_request_if_needed(db, req):
+            expired_any = True
+            continue
         item = BloodRequestResponse.model_validate(req)
         # Never expose requester contact phone publicly before donor acceptance
         if req.requester_id != current_user.id and current_user.role != "admin":
             item.contact_phone = None
         safe_results.append(item)
+    if expired_any:
+        db.commit()
     return safe_results
 
 
@@ -324,6 +370,10 @@ def get_request_matches(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You cannot view matches for another user's request"
         )
+
+    if expire_request_if_needed(db, blood_request):
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This blood request has expired")
 
     if blood_request.status not in ("open", "matched"):
         raise HTTPException(
@@ -398,6 +448,7 @@ def update_request_status(
     blood_request.status = status_data.status
 
     if status_data.status == "cancelled":
+        blood_request.cancellation_reason = status_data.cancellation_reason.strip()
         now_utc = datetime.now(timezone.utc)
         db.query(DonationParticipation).filter(
             DonationParticipation.request_id == blood_request.id,

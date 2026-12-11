@@ -43,7 +43,7 @@ class Notification(Base):
     request_id = Column(
         Integer,
         ForeignKey("blood_requests.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True
     )
 

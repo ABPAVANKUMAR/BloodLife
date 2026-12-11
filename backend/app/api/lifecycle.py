@@ -647,7 +647,6 @@ def public_verify_certificate(
 
     return PublicCertificateVerifyResponse(
         certificate_number=cert.certificate_number,
-        verification_code=cert.verification_code,
         donor_name=cert.donor_name,
         donation_date=cert.donation_date,
         hospital_name=cert.hospital_name,
@@ -659,7 +658,6 @@ def public_verify_certificate(
         issued_at=cert.issued_at,
         is_valid=is_valid,
         revoked_at=cert.revoked_at,
-        revocation_reason=cert.revocation_reason
     )
 
 

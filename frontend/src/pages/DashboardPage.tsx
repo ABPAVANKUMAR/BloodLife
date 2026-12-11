@@ -26,7 +26,6 @@ import {
 import {
   getCurrentUser,
   logoutUser,
-  resendVerification,
   type User,
 } from '../services/auth'
 
@@ -92,8 +91,6 @@ function DashboardPage() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
 
   // Email verification feedback
-  const [emailResending, setEmailResending] = useState(false)
-  const [emailResendMessage, setEmailResendMessage] = useState('')
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -114,10 +111,17 @@ function DashboardPage() {
     longitude: null,
     last_donation_date: null,
     discovery_consent: false,
+    profile_photo_url: null,
+    address: null,
+    preferred_contact_method: null,
+    emergency_available: false,
+    availability_status: 'AVAILABLE',
   })
 
   const [requestForm, setRequestForm] = useState<BloodRequestInput>({
     blood_group: 'O+',
+    component_type: 'RED_BLOOD_CELLS',
+    request_classification: 'EMERGENCY',
     units_required: 1,
     hospital_name: '',
     patient_name: '',
@@ -180,7 +184,7 @@ function DashboardPage() {
       }
 
       setUser(currentUser)
-      if (!currentUser.is_verified && currentUser.role !== 'admin') {
+      if (!currentUser.is_active) {
         setRequests([])
         setNotifications([])
         setUnreadCount(0)
@@ -220,6 +224,16 @@ function DashboardPage() {
             longitude: profile.longitude,
             last_donation_date: profile.last_donation_date,
             discovery_consent: profile.discovery_consent,
+            date_of_birth: profile.date_of_birth,
+            gender: profile.gender,
+            state: profile.state,
+            district: profile.district,
+            pin_code: profile.pin_code,
+            profile_photo_url: profile.profile_photo_url,
+            address: profile.address,
+            preferred_contact_method: profile.preferred_contact_method,
+            emergency_available: profile.emergency_available,
+            availability_status: profile.availability_status,
           })
         } catch {
           setDonorProfile(null)
@@ -277,27 +291,6 @@ function DashboardPage() {
           setIsReportModalOpen(true)
         }
       })
-    }
-  }
-
-  const handleResendVerificationEmail = async () => {
-    setEmailResending(true)
-    setEmailResendMessage('')
-    try {
-      const res = await resendVerification()
-      setEmailResendMessage(res.message || 'Verification link sent to your email!')
-    } catch (err: unknown) {
-      const detail =
-        typeof err === 'object' && err !== null && 'response' in err
-          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
-          : undefined
-      setEmailResendMessage(
-        typeof detail === 'string'
-          ? detail
-          : 'Failed to send verification email. Please try again.'
-      )
-    } finally {
-      setEmailResending(false)
     }
   }
 
@@ -360,6 +353,11 @@ function DashboardPage() {
         longitude: form.longitude ?? undefined,
         last_donation_date: form.last_donation_date || null,
         discovery_consent: form.discovery_consent,
+        profile_photo_url: form.profile_photo_url?.trim() || null,
+        address: form.address?.trim() || null,
+        preferred_contact_method: form.preferred_contact_method,
+        emergency_available: form.emergency_available,
+        availability_status: form.availability_status,
       }
 
       const savedProfile = donorProfile
@@ -382,6 +380,11 @@ function DashboardPage() {
         longitude: savedProfile.longitude,
         last_donation_date: savedProfile.last_donation_date,
         discovery_consent: savedProfile.discovery_consent,
+        profile_photo_url: savedProfile.profile_photo_url,
+        address: savedProfile.address,
+        preferred_contact_method: savedProfile.preferred_contact_method,
+        emergency_available: savedProfile.emergency_available,
+        availability_status: savedProfile.availability_status,
       })
 
       setProfileMessage('Your donor profile has been saved successfully.')
@@ -451,6 +454,8 @@ function DashboardPage() {
 
       setRequestForm({
         blood_group: 'O+',
+        component_type: 'RED_BLOOD_CELLS',
+        request_classification: 'EMERGENCY',
         units_required: 1,
         hospital_name: '',
         patient_name: '',
@@ -592,43 +597,25 @@ function DashboardPage() {
       onAnalytics={() => setIsAnalyticsOpen(true)}
     >
       <main className="mx-auto max-w-7xl space-y-8 py-3">
-        {/* EMAIL VERIFICATION NOTICE (Requirement 3) */}
+        {/* ACCOUNT APPROVAL NOTICE */}
         {user && !user.is_verified && (
           <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-2xs">
             <div className="flex items-start gap-3">
               <AlertTriangle size={20} className="text-amber-600 shrink-0 mt-0.5" />
               <div>
                 <h3 className="text-xs font-bold text-amber-900">
-                  Email Address Unverified
+                  Awaiting Administrator Approval
                 </h3>
                 <p className="mt-0.5 text-[11px] text-amber-800">
-                  Verify your email before using donor or requester features. Email verification confirms mailbox control, not identity or medical eligibility.
+                  Your account may use BloodLife after an administrator approves the registration. Mailbox ownership is not established by this approval.
                 </p>
-                {emailResendMessage && (
-                  <p className="mt-1 text-[11px] font-semibold text-amber-900">
-                    {emailResendMessage}
-                  </p>
-                )}
               </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleResendVerificationEmail()}
-                disabled={emailResending}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60 shadow-xs"
-              >
-                <Mail size={13} />
-                {emailResending ? 'Sending...' : 'Resend Verification Link'}
-              </button>
-
             </div>
           </section>
         )}
         {user?.review_status === 'UNDER_ADMIN_REVIEW' && (
           <section className="rounded-2xl border border-violet-200 bg-violet-50 p-4 text-xs text-violet-900">
-            Your account is under administrator review. A risk signal is not proof of fraud. Email verification is required before using donor or requester workflows.
+            Your account is under administrator review. A risk signal is not proof of fraud. Administrator approval is required before using donor or requester workflows.
           </section>
         )}
 
@@ -677,7 +664,7 @@ function DashboardPage() {
                 ? 'Thank you for your willingness to donate blood and save lives.'
                 : user.role === 'admin'
                   ? 'Review account activity, donation verification, and platform health.'
-                  : 'Create blood requests, track accepted donors, and locate certified blood banks.'}
+                  : 'Create blood requests, track accepted donors, and locate blood-bank directories for independent verification.'}
             </p>
           </div>
 
@@ -724,7 +711,7 @@ function DashboardPage() {
                     }`}
                   >
                     <CheckCircle2 size={13} />
-                    {user.is_verified ? 'Verified Email' : 'Unverified Email'}
+                    {user.is_verified ? 'Email Manually Verified' : 'Email Not Independently Verified'}
                   </span>
                 </div>
               </div>
@@ -755,7 +742,7 @@ function DashboardPage() {
         </section>
 
         {/* DONOR DASHBOARD: REQUEST RESPONSES, PROFILE & HISTORY */}
-        {isDonor && user?.is_verified && (
+        {isDonor && user?.is_active && user?.account_approval_status === 'APPROVED' && (
           <div className="space-y-8">
             {/* DONOR EMERGENCY REQUESTS & RESPONSE WORKSPACE */}
             <section id="donor-requests" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
@@ -1123,6 +1110,13 @@ function DashboardPage() {
                   <p className="text-xs text-slate-500">
                     Manage your personal details, blood group, location coordinates, and donation availability.
                   </p>
+                  <p className="mt-1 text-xs font-bold text-emerald-700">
+                    Profile completion: {[
+                      form.full_name, form.phone, form.date_of_birth, form.gender,
+                      form.blood_group, form.state, form.district, form.city,
+                      form.locality, form.pin_code,
+                    ].filter(Boolean).length * 10}%
+                  </p>
                 </div>
               </div>
 
@@ -1184,6 +1178,40 @@ function DashboardPage() {
                   </div>
 
                   <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Address</label>
+                    <input value={form.address || ''} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="Street and landmark" className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500" />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Profile Photo URL</label>
+                    <input type="url" value={form.profile_photo_url || ''} onChange={(e) => setForm({ ...form, profile_photo_url: e.target.value || null })} placeholder="https://approved-storage.example/photo.jpg" className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500" />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Preferred Contact Method</label>
+                    <select value={form.preferred_contact_method || ''} onChange={(e) => setForm({ ...form, preferred_contact_method: (e.target.value || null) as DonorProfileInput['preferred_contact_method'] })} className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500">
+                      <option value="">Select preference</option>
+                      <option value="phone">Phone call</option>
+                      <option value="sms">SMS</option>
+                      <option value="email">Email</option>
+                    </select>
+                  </div>
+
+                  <label className="flex items-center gap-3 rounded-xl border border-slate-200 px-3.5 py-3 text-xs font-semibold text-slate-700">
+                    <input type="checkbox" checked={Boolean(form.emergency_available)} onChange={(e) => setForm({ ...form, emergency_available: e.target.checked })} className="h-4 w-4 accent-red-600" />
+                    Available for emergency requests
+                  </label>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Availability Status</label>
+                    <select value={form.availability_status || 'AVAILABLE'} onChange={(e) => setForm({ ...form, availability_status: e.target.value as DonorProfileInput['availability_status'] })} className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500">
+                      <option value="AVAILABLE">Available</option>
+                      <option value="TEMPORARILY_UNAVAILABLE">Temporarily Unavailable</option>
+                      <option value="PERMANENTLY_UNAVAILABLE">Permanently Unavailable</option>
+                    </select>
+                  </div>
+
+                  <div>
                     <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                       City *
                     </label>
@@ -1208,6 +1236,32 @@ function DashboardPage() {
                     />
                   </div>
 
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Date of Birth</label>
+                    <input type="date" value={form.date_of_birth || ''} onChange={(e) => setForm({ ...form, date_of_birth: e.target.value || null })} className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500" />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">Gender</label>
+                    <select value={form.gender || ''} onChange={(e) => setForm({ ...form, gender: e.target.value || null })} className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500">
+                      <option value="">Select gender</option>
+                      <option value="Female">Female</option>
+                      <option value="Male">Male</option>
+                      <option value="Non-binary">Non-binary</option>
+                      <option value="Prefer not to say">Prefer not to say</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">State</label>
+                    <input value={form.state || ''} onChange={(e) => setForm({ ...form, state: e.target.value })} className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500" />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">District</label>
+                    <input value={form.district || ''} onChange={(e) => setForm({ ...form, district: e.target.value })} className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500" />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">PIN Code</label>
+                    <input value={form.pin_code || ''} onChange={(e) => setForm({ ...form, pin_code: e.target.value })} maxLength={20} className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-red-500" />
+                  </div>
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                       Last Blood Donation Date
@@ -1323,7 +1377,7 @@ function DashboardPage() {
         )}
 
         {/* REQUESTER DASHBOARD: BROADCAST & TRACKING */}
-        {!isDonor && user?.role !== 'admin' && user?.is_verified && (
+        {!isDonor && user?.role !== 'admin' && user?.is_active && user?.account_approval_status === 'APPROVED' && (
           <div className="space-y-8">
             <section id="request-blood" className="scroll-mt-24 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
               <div className="flex items-center gap-3">
@@ -1362,6 +1416,38 @@ function DashboardPage() {
                           {group}
                         </option>
                       ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Blood Component *
+                    </label>
+                    <select
+                      required
+                      value={requestForm.component_type}
+                      onChange={(e) => setRequestForm({ ...requestForm, component_type: e.target.value as BloodRequestInput['component_type'] })}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
+                    >
+                      <option value="RED_BLOOD_CELLS">Red blood cells (compatibility matching enabled)</option>
+                      <option value="PLASMA">Plasma</option>
+                      <option value="PLATELETS">Platelets</option>
+                      <option value="WHOLE_BLOOD">Whole blood</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Request Classification *
+                    </label>
+                    <select
+                      required
+                      value={requestForm.request_classification}
+                      onChange={(e) => setRequestForm({ ...requestForm, request_classification: e.target.value as BloodRequestInput['request_classification'] })}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
+                    >
+                      <option value="EMERGENCY">Emergency / immediate need</option>
+                      <option value="SCHEDULED">Scheduled / planned need</option>
                     </select>
                   </div>
 

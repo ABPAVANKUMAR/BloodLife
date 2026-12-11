@@ -28,9 +28,9 @@ import PublicCertificatePage from './pages/PublicCertificatePage'
 import NotFoundPage from './pages/NotFoundPage'
 import PrivacyPolicyPage from './pages/PrivacyPolicyPage'
 import TermsPage from './pages/TermsPage'
-import VerifyEmailPage from './pages/VerifyEmailPage'
 import ErrorBoundary from './components/ErrorBoundary'
 import PublicNavbar from './components/navigation/PublicNavbar'
+import AccountUnderReviewPage from './pages/AccountUnderReviewPage'
 
 // --------------------------------------------------
 // HOME PAGE
@@ -511,11 +511,11 @@ function App() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/login" element={<AuthRoute />} />
+        <Route path="/account-under-review" element={<AccountUnderReviewPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/donor" element={<DashboardPage />} />
         <Route path="/admin" element={<DashboardPage />} />
         <Route path="/verify-certificate/:code" element={<PublicCertificatePage />} />
-        <Route path="/verify-email" element={<VerifyEmailPage />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
         <Route path="/terms" element={<TermsPage />} />
         <Route path="/not-found" element={<NotFoundPage />} />

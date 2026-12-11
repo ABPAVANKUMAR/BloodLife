@@ -27,14 +27,6 @@ class Settings(BaseSettings):
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "qwen3"
 
-    # SMTP / Email configuration
-    SMTP_HOST: str | None = None
-    SMTP_PORT: int = 587
-    SMTP_USER: str | None = None
-    SMTP_PASSWORD: str | None = None
-    SMTP_FROM_EMAIL: str = "noreply@bloodlife.org"
-    SMTP_FROM_NAME: str = "BloodLife Platform"
-    SMTP_TLS: bool = True
 
     model_config = SettingsConfigDict(
         env_file=(str(_BASE_DIR / ".env"), ".env"),

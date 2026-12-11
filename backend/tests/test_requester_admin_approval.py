@@ -38,7 +38,8 @@ def create_user_helper(client: TestClient, role: str, name_prefix: str = "User")
         "full_name": f"{name_prefix} {uid}",
         "email": email,
         "password": password,
-        "role": reg_role
+        "role": reg_role,
+        "terms_accepted": True,
     })
 
     db = SessionLocal()
@@ -46,6 +47,10 @@ def create_user_helper(client: TestClient, role: str, name_prefix: str = "User")
     u.is_verified = True
     u.email_verification_status = "VERIFIED"
     u.email_verified_at = datetime.now(timezone.utc)
+    u.account_approval_status = "APPROVED"
+    u.email_admin_approved = True
+    u.is_active = True
+    u.review_status = "APPROVED"
     if role == "admin":
         u.role = "admin"
     db.commit()
@@ -326,6 +331,7 @@ def test_complete_two_stage_approval_and_verification():
         dl_res = client.get(f"/api/lifecycle/certificates/{cert_id}/download", headers=donor_h)
         assert dl_res.status_code == 200
         assert dl_res.headers["content-type"] == "application/pdf"
+        assert dl_res.content.startswith(b"%PDF-")
         assert len(dl_res.content) > 500
 
         # Unrelated user cannot download donor's certificate (403)
@@ -342,6 +348,7 @@ def test_complete_two_stage_approval_and_verification():
         stateless_dl = client.get(f"/api/lifecycle/certificates/{cert_id}/download", headers=donor_h)
         assert stateless_dl.status_code == 200
         assert stateless_dl.headers["content-type"] == "application/pdf"
+        assert stateless_dl.content.startswith(b"%PDF-")
         assert len(stateless_dl.content) > 500
 
         # Health endpoint verifies DB connectivity
@@ -359,6 +366,8 @@ def test_complete_two_stage_approval_and_verification():
         assert pub_data["is_valid"] is True
         assert pub_data["status"] == "ISSUED"
         assert pub_data["donor_name"] == donor["full_name"]
+        assert "verification_code" not in pub_data
+        assert "revocation_reason" not in pub_data
         assert pub_data["units_donated"] == 1
         assert "phone" not in pub_data, "Donor private phone must never be exposed"
         assert "coordinates" not in pub_data, "Exact residential coordinates must never be exposed"
@@ -385,7 +394,7 @@ def test_complete_two_stage_approval_and_verification():
         pub_rev_data = pub_revoked.json()
         assert pub_rev_data["is_valid"] is False
         assert pub_rev_data["status"] == "REVOKED"
-        assert pub_rev_data["revocation_reason"] == "Suspected fraudulent laboratory slip"
+        assert "revocation_reason" not in pub_rev_data
 
         # -----------------------------------------------------------------
         # REQUIREMENT 16: CHRONOLOGICAL AUDIT TRAIL INTEGRITY

@@ -1,16 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   X,
   UserRound,
-  AlertTriangle,
   Trash2,
-  Mail,
-  CheckCircle2,
 } from 'lucide-react'
+import api from '../services/api'
 import {
   type User,
   deleteMyAccount,
-  resendVerification,
 } from '../services/auth'
 
 interface AccountSettingsModalProps {
@@ -29,33 +26,34 @@ export default function AccountSettingsModal({
   const [confirmPhrase, setConfirmPhrase] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
-  const isVerified = user.is_verified
+  const [preferences, setPreferences] = useState({
+    notification_account_updates: true,
+    notification_request_updates: true,
+    notification_match_updates: true,
+  })
+  const [preferenceMessage, setPreferenceMessage] = useState('')
 
-  const [resending, setResending] = useState(false)
-  const [resendMessage, setResendMessage] = useState('')
+  useEffect(() => {
+    if (!isOpen) return
+    void api.get('/api/notifications/preferences').then((response) => {
+      setPreferences(response.data)
+    }).catch(() => {
+      setPreferenceMessage('Notification preferences could not be loaded.')
+    })
+  }, [isOpen])
 
-  if (!isOpen) return null
-
-  const handleResendVerification = async () => {
-    setResending(true)
-    setResendMessage('')
+  const savePreferences = async () => {
+    setPreferenceMessage('')
     try {
-      const res = await resendVerification()
-      setResendMessage(res.message || 'Verification link has been sent.')
-    } catch (err: unknown) {
-      const detail =
-        typeof err === 'object' && err !== null && 'response' in err
-          ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
-          : undefined
-      setResendMessage(
-        typeof detail === 'string'
-          ? detail
-          : 'Failed to send verification email. Please try again.'
-      )
-    } finally {
-      setResending(false)
+      const response = await api.patch('/api/notifications/preferences', preferences)
+      setPreferences(response.data)
+      setPreferenceMessage('Notification preferences saved.')
+    } catch {
+      setPreferenceMessage('Notification preferences could not be saved.')
     }
   }
+
+  if (!isOpen) return null
 
   const handleDelete = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -130,42 +128,35 @@ export default function AccountSettingsModal({
           </div>
 
           <div className="flex items-center justify-between border-t border-slate-200/60 pt-3">
-            <span className="text-slate-400 font-semibold">Email Verification:</span>
-            {isVerified ? (
-              <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
-                <CheckCircle2 size={13} />
-                Verified
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 font-bold text-amber-700">
-                <AlertTriangle size={13} />
-                Unverified
-              </span>
-            )}
+            <span className="text-slate-400 font-semibold">Account Approval:</span>
+            <span className="font-bold text-slate-900">
+              {user.account_approval_status || 'PENDING'}
+            </span>
           </div>
 
-          {!isVerified && (
-            <div className="pt-2 space-y-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleResendVerification()}
-                  disabled={resending}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
-                >
-                  <Mail size={14} />
-                  {resending ? 'Sending...' : 'Send Verification Email'}
-                </button>
+        </div>
 
-              </div>
-
-              {resendMessage && (
-                <p className="text-[11px] font-medium text-slate-600">
-                  {resendMessage}
-                </p>
-              )}
-            </div>
-          )}
+        <div className="rounded-2xl border border-slate-200 p-5 space-y-3 text-xs">
+          <h3 className="text-sm font-bold text-slate-900">Notification Preferences</h3>
+          {([
+            ['notification_account_updates', 'Account approval and review updates'],
+            ['notification_request_updates', 'Request status changes'],
+            ['notification_match_updates', 'Compatible blood request alerts'],
+          ] as const).map(([field, label]) => (
+            <label key={field} className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 px-3 py-2">
+              <span className="text-slate-700">{label}</span>
+              <input
+                type="checkbox"
+                checked={preferences[field]}
+                onChange={(event) => setPreferences((current) => ({ ...current, [field]: event.target.checked }))}
+                className="h-4 w-4 accent-red-600"
+              />
+            </label>
+          ))}
+          {preferenceMessage && <p role="status" className="text-slate-600">{preferenceMessage}</p>}
+          <button type="button" onClick={() => void savePreferences()} className="rounded-xl border border-slate-300 px-4 py-2 font-bold text-slate-700 hover:bg-slate-50">
+            Save Notification Preferences
+          </button>
         </div>
 
         {/* DANGER ZONE - ACCOUNT DELETION */}

@@ -78,7 +78,7 @@ export default function TermsPage() {
               3. Clinical Deferral & Donor Health Protection
             </h2>
             <p>
-              To protect donor vitality and prevent iron deficiency anemia, whole blood donations require a mandatory post-donation clinical deferral interval (standard 90 days). During this deferral window, donor availability is automatically paused to ensure complete red blood cell replenishment.
+              The platform applies a configurable post-donation deferral interval in its matching and availability logic. Actual donation eligibility must always be determined by qualified medical staff at the hospital or certified blood bank.
             </p>
           </section>
 

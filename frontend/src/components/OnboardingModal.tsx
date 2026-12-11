@@ -71,10 +71,10 @@ export default function OnboardingModal({
                 Community-Powered Voluntary Blood Network
               </h3>
               <p className="text-xs leading-6 text-slate-600">
-                BloodLife was created to bridge the critical gap between voluntary blood donors and families facing medical emergencies. Every request broadcast through BloodLife is matched using Rh/ABO compatibility and geographical distance.
+                BloodLife helps approved requesters and consenting donors exchange request and acceptance information. Current matching is limited to implemented Rh/ABO red-blood-cell compatibility and location preferences. It does not guarantee that a donor will be available or that a donation will occur.
               </p>
               <div className="rounded-2xl border border-red-100 bg-red-50/50 p-3.5 text-xs text-red-800">
-                <strong>Our Sacred Promise:</strong> BloodLife is strictly non-commercial. Blood donation is voluntary, altruistic, and life-saving.
+                <strong>Pilot Safety:</strong> Blood donation remains voluntary. Hospitals and licensed blood banks make clinical decisions and perform required eligibility and transfusion procedures.
               </div>
             </div>
           )}
@@ -91,30 +91,30 @@ export default function OnboardingModal({
                 <ul className="space-y-2.5 text-xs text-slate-600">
                   <li className="flex items-start gap-2">
                     <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
-                    <span><strong>Match Notifications:</strong> You receive real-time notifications whenever an emergency blood requirement in your city matches your blood group.</span>
+                    <span><strong>Match Notifications:</strong> When a compatible red-blood-cell request is active and your profile is eligible, consenting, and available, BloodLife may display a database notification. It does not promise that a request is urgent or that a suitable unit will be available.</span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
-                    <span><strong>Report & Verify:</strong> Once you donate at the hospital, report your details to earn an official verified Digital E-Certificate.</span>
+                    <span><strong>Report & Verify:</strong> After a hospital or blood bank performs the donation, submit the details for requester and administrator review. A recognition certificate is issued only after approval.</span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
-                    <span><strong>Clinical Deferral:</strong> After whole blood donation, a 90-day clinical recovery deferral safeguards your body while red blood cells replenish.</span>
+                    <span><strong>Clinical Deferral:</strong> The platform can pause availability according to its configured post-donation policy. Licensed medical staff determine actual eligibility before every donation.</span>
                   </li>
                 </ul>
               ) : (
                 <ul className="space-y-2.5 text-xs text-slate-600">
                   <li className="flex items-start gap-2">
                     <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
-                    <span><strong>Emergency Broadcast:</strong> Submit required blood group, hospital location, and units needed to notify compatible nearby donors.</span>
+                    <span><strong>Blood Request:</strong> Submit required blood group, component, hospital location, units, and required date. Matching does not guarantee a compatible donor or completed transfusion.</span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
-                    <span><strong>Progress Tracking:</strong> Track donors who accept, review submitted donation proofs, and confirm fulfilled units in real time.</span>
+                    <span><strong>Progress Tracking:</strong> Refresh request status to review donor responses, confirm reported donations, and track fulfilled units.</span>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
-                    <span><strong>Nearby Blood Banks:</strong> Locate certified government and regional blood bank centers with interactive map navigation.</span>
+                    <span><strong>Nearby Blood Banks:</strong> Use the location directory as a coordination aid, and verify a blood bank’s license and availability directly before relying on it.</span>
                   </li>
                 </ul>
               )}
@@ -130,7 +130,7 @@ export default function OnboardingModal({
                 Your Privacy is Completely Protected
               </h3>
               <p className="text-xs leading-6 text-slate-600">
-                BloodLife guarantees that donor telephone numbers and exact residential street coordinates are never published on discovery maps or exposed on public verification certificates.
+                BloodLife displays masked information before accepted contact exchange and does not publish exact residential street coordinates or private contacts publicly. Security depends on using the application only in its supported, authorized workflow.
               </p>
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 space-y-1">
                 <p className="font-bold text-slate-800">You remain in total control:</p>

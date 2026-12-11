@@ -27,6 +27,8 @@ def create_blood_match_notification(
 
     if user is None:
         return False
+    if not user.notification_match_updates:
+        return False
 
     # Check pending in session to prevent duplicate addition
     for obj in db.new:
@@ -80,6 +82,8 @@ def create_requester_match_notification(
     ).first()
 
     if requester is None:
+        return False
+    if not requester.notification_match_updates:
         return False
 
     existing = db.query(Notification).filter(

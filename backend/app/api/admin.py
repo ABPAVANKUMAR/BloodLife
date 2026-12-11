@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
 import json
+import secrets
 from typing import List, Optional, Literal
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -13,13 +14,9 @@ from app.models.donation_participation import DonationParticipation
 from app.models.donation_record import DonationRecord
 from app.models.certificate import Certificate
 from app.models.account_audit_log import AccountAuditLog
+from app.models.notification import Notification
 from app.core.dependencies import get_current_user
-from app.core.security import generate_secure_token
 from app.services.account_risk_service import update_user_risk, verification_token_hash
-from app.services.email_service import (
-    send_account_status_notification,
-    send_verification_email,
-)
 from app.scripts.backup_db import perform_database_backup
 from app.schemas.donation_lifecycle import (
     AdminDonationQueueItem,
@@ -43,7 +40,7 @@ class AdminRequestModerateInput(BaseModel):
 
 class AccountReviewDecisionInput(BaseModel):
     action: Literal[
-        "request_verification", "approve", "reject", "suspend", "restore",
+        "approve", "reject", "suspend", "restore", "flag",
         "confirm_fraud", "confirm_violation",
     ]
     reason: str = Field(min_length=3, max_length=500)
@@ -55,6 +52,21 @@ class AccountReviewDecisionInput(BaseModel):
         if len(normalized) < 3:
             raise ValueError("A meaningful reason is required.")
         return normalized
+
+
+class EmailReviewDecisionInput(BaseModel):
+    action: Literal["review_pending", "reviewed", "verified_manually", "rejected"]
+    method: str | None = Field(default=None, max_length=100)
+    evidence_note: str = Field(default="", max_length=1000)
+    reason: str = Field(default="", max_length=500)
+
+
+class AccountInformationRequestInput(BaseModel):
+    message: str = Field(min_length=3, max_length=1000)
+
+
+class RecoveryInitiateInput(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
 
 
 router = APIRouter(
@@ -100,6 +112,16 @@ def get_account_review_summary(
             domains.add(domain)
 
     return {
+        "total_registered_accounts": accounts.count(),
+        "pending_approvals": accounts.filter(User.account_approval_status == "PENDING").count(),
+        "approved_accounts": accounts.filter(User.account_approval_status == "APPROVED").count(),
+        "rejected_accounts": accounts.filter(User.account_approval_status == "REJECTED").count(),
+        "suspended_accounts": accounts.filter(User.account_approval_status == "SUSPENDED").count(),
+        "donor_count": accounts.filter(User.role == "donor").count(),
+        "requester_count": accounts.filter(User.role == "requester").count(),
+        "fraud_alerts": accounts.filter(
+            (User.risk_score >= 20) | (User.review_status == "UNDER_ADMIN_REVIEW")
+        ).count(),
         "verified_accounts": accounts.filter(User.is_verified.is_(True)).count(),
         "unverified_accounts": accounts.filter(User.is_verified.is_(False)).count(),
         "under_review": accounts.filter(User.review_status == "UNDER_ADMIN_REVIEW").count(),
@@ -129,13 +151,29 @@ def get_account_review_summary(
 def get_account_review_queue(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    status_filter: Optional[str] = None,
+    flagged: Optional[bool] = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=250),
 ):
     require_admin(current_user)
+    query = db.query(User).filter(User.role.in_(["donor", "requester"]))
+    if status_filter:
+        normalized = status_filter.upper()
+        query = query.filter(
+            User.account_approval_status == normalized
+            if hasattr(User, "account_approval_status")
+            else User.review_status == normalized
+        )
+    if flagged:
+        query = query.filter(
+            (User.risk_score >= 20) | (User.review_status == "UNDER_ADMIN_REVIEW")
+        )
     users = (
-        db.query(User)
-        .filter(User.role.in_(["donor", "requester"]))
+        query
         .order_by(User.risk_score.desc(), User.created_at.desc())
-        .limit(250)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
         .all()
     )
     return [
@@ -148,6 +186,13 @@ def get_account_review_queue(
             "is_verified": user.is_verified,
             "email_verification_status": user.email_verification_status,
             "email_verified_at": user.email_verified_at,
+            "email_review_method": getattr(user, "email_review_method", None),
+            "email_reviewed_at": getattr(user, "email_reviewed_at", None),
+            "email_reviewed_by": getattr(user, "email_reviewed_by", None),
+            "email_review_note": getattr(user, "email_review_note", None),
+            "registration_reference": getattr(user, "registration_reference", None),
+            "profile_completion_status": getattr(user, "profile_completion_status", "INCOMPLETE"),
+            "account_information_request": getattr(user, "account_information_request", None),
             "risk_score": user.risk_score,
             "risk_level": user.risk_level,
             "risk_signals": json.loads(user.risk_signals or "[]"),
@@ -156,6 +201,19 @@ def get_account_review_queue(
             "verification_failed_attempts": user.verification_failed_attempts,
             "created_at": user.created_at,
             "account_reviewed_at": user.account_reviewed_at,
+            "account_approval_status": getattr(user, "account_approval_status", "PENDING"),
+            "email_admin_approved": getattr(user, "email_admin_approved", False),
+            "phone": user.phone,
+            "date_of_birth": user.date_of_birth,
+            "gender": user.gender,
+            "state": user.state,
+            "district": user.district,
+            "city": user.city,
+            "pin_code": user.pin_code,
+            "terms_accepted": user.terms_accepted,
+            "terms_accepted_at": user.terms_accepted_at,
+            "terms_version": user.terms_version,
+            "created_at": user.created_at,
         }
         for user in users
     ]
@@ -178,48 +236,41 @@ def review_account(
 
     now = datetime.now(timezone.utc)
     action = data.action
-    if action == "request_verification":
-        if user.is_verified:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="This account's email is already verified.",
-            )
-        token = generate_secure_token()
-        user.verification_token = verification_token_hash(token)
-        user.verification_token_expires_at = now + timedelta(hours=1)
-        user.verification_sent_at = now
-        window_started_at = user.verification_resend_window_started_at
-        if window_started_at and window_started_at.tzinfo is None:
-            window_started_at = window_started_at.replace(tzinfo=timezone.utc)
-        if not window_started_at or (now - window_started_at).total_seconds() >= 86400:
-            user.verification_resend_window_started_at = now
-            user.verification_resend_count = 0
-        if (user.verification_resend_count or 0) >= 5:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Daily verification email limit reached for this account.",
-            )
-        user.verification_resend_count = (user.verification_resend_count or 0) + 1
-    elif action == "approve":
+    if action == "approve":
         user.review_status = "APPROVED"
+        user.account_approval_status = "APPROVED"
         user.is_active = True
+        user.is_verified = user.email_verification_status in ("EMAIL_VERIFIED", "EMAIL_VERIFIED_MANUALLY")
+        user.email_admin_approved = user.email_verification_status in ("EMAIL_REVIEWED", "EMAIL_VERIFIED", "EMAIL_VERIFIED_MANUALLY")
         user.account_reviewed_at = now
         user.flagged_reason = None
+        user.profile_completion_status = "COMPLETE"
         update_user_risk(user)
     elif action == "reject":
         user.review_status = "REJECTED"
+        user.account_approval_status = "REJECTED"
+        user.email_admin_approved = False
         user.is_active = False
         user.account_reviewed_at = now
         user.flagged_reason = data.reason.strip()
     elif action == "suspend":
         user.review_status = "SUSPENDED"
+        user.account_approval_status = "SUSPENDED"
+        user.email_admin_approved = False
         user.risk_level = "SUSPENDED"
         user.is_active = False
         user.account_reviewed_at = now
         user.flagged_reason = data.reason.strip()
+    elif action == "flag":
+        user.review_status = "UNDER_ADMIN_REVIEW"
+        user.account_reviewed_at = now
+        user.flagged_reason = data.reason.strip()
+        update_user_risk(user)
     elif action == "confirm_fraud":
         user.fraudulent_request_count = (user.fraudulent_request_count or 0) + 1
         user.review_status = "SUSPENDED"
+        user.account_approval_status = "SUSPENDED"
+        user.email_admin_approved = False
         user.is_active = False
         user.account_reviewed_at = now
         user.flagged_reason = data.reason.strip()
@@ -230,9 +281,11 @@ def review_account(
         user.account_reviewed_at = now
         user.flagged_reason = data.reason.strip()
         update_user_risk(user)
-    else:
+    elif action == "restore":
         user.is_active = True
         user.review_status = "APPROVED"
+        user.account_approval_status = "APPROVED"
+        user.email_admin_approved = user.email_verification_status in ("EMAIL_REVIEWED", "EMAIL_VERIFIED", "EMAIL_VERIFIED_MANUALLY")
         user.account_reviewed_at = now
         user.flagged_reason = None
         update_user_risk(user)
@@ -247,26 +300,6 @@ def review_account(
     db.commit()
     db.refresh(user)
 
-    notification_delivery = None
-    if action == "request_verification":
-        delivery = send_verification_email(user.email, user.full_name, token)
-        if not delivery.get("delivered"):
-            detail = (
-                "SMTP is not configured. Configure SMTP_HOST, SMTP_USER, and SMTP_PASSWORD before requesting verification."
-                if delivery.get("mode") == "smtp_unconfigured"
-                else "Verification email could not be delivered."
-            )
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
-        notification_delivery = delivery.get("mode")
-    else:
-        notification = send_account_status_notification(
-            user.email,
-            user.full_name,
-            action,
-            data.reason.strip(),
-        )
-        notification_delivery = notification.get("mode")
-
     return {
         "success": True,
         "user_id": user.id,
@@ -275,7 +308,127 @@ def review_account(
         "is_active": user.is_active,
         "risk_level": user.risk_level,
         "review_status": user.review_status,
-        "notification_delivery": notification_delivery,
+        "notification_delivery": None,
+    }
+
+
+@router.post("/accounts/{user_id}/email-review")
+def review_account_email(
+    user_id: int,
+    data: EmailReviewDecisionInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_admin(current_user)
+    user = db.query(User).filter(
+        User.id == user_id,
+        User.role.in_(["donor", "requester"]),
+    ).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+
+    now = datetime.now(timezone.utc)
+    status_map = {
+        "review_pending": "EMAIL_REVIEW_PENDING",
+        "reviewed": "EMAIL_REVIEWED",
+        "verified_manually": "EMAIL_VERIFIED_MANUALLY",
+        "rejected": "EMAIL_REVIEW_REJECTED",
+    }
+    user.email_verification_status = status_map[data.action]
+    user.email_review_method = data.method.strip() if data.method and data.method.strip() else None
+    user.email_reviewed_at = now if data.action != "review_pending" else None
+    user.email_reviewed_by = current_user.id if data.action != "review_pending" else None
+    user.email_review_note = data.evidence_note.strip() or data.reason.strip() or None
+    user.email_admin_approved = data.action in ("reviewed", "verified_manually")
+    user.is_verified = data.action == "verified_manually"
+    if data.action == "verified_manually":
+        user.email_verified_at = now
+    elif data.action == "rejected":
+        user.email_verified_at = None
+
+    db.add(AccountAuditLog(
+        actor_user_id=current_user.id,
+        target_user_id=user.id,
+        action=f"EMAIL_{data.action.upper()}",
+        reason=(data.reason or data.evidence_note or "Email review recorded.").strip(),
+        created_at=now,
+    ))
+    db.commit()
+    return {
+        "success": True,
+        "email_verification_status": user.email_verification_status,
+        "email_verified_at": user.email_verified_at,
+        "email_review_method": user.email_review_method,
+        "email_reviewed_at": user.email_reviewed_at,
+        "email_reviewed_by": user.email_reviewed_by,
+        "email_review_note": user.email_review_note,
+    }
+
+
+@router.post("/accounts/{user_id}/request-information")
+def request_account_information(
+    user_id: int,
+    data: AccountInformationRequestInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_admin(current_user)
+    user = db.query(User).filter(User.id == user_id, User.role.in_(["donor", "requester"])).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+    now = datetime.now(timezone.utc)
+    user.account_approval_status = "PENDING"
+    user.review_status = "NEEDS_INFORMATION"
+    user.profile_completion_status = "NEEDS_INFORMATION"
+    user.account_information_request = data.message.strip()
+    user.account_information_submitted_at = None
+    db.add(AccountAuditLog(
+        actor_user_id=current_user.id,
+        target_user_id=user.id,
+        action="REQUEST_INFORMATION",
+        reason=data.message.strip(),
+        created_at=now,
+    ))
+    db.add(Notification(
+        recipient_user_id=user.id,
+        request_id=None,
+        notification_type="account_information_request",
+        title="Additional information requested",
+        message=data.message.strip(),
+        is_read=False,
+    ))
+    db.commit()
+    return {"success": True, "information_request": user.account_information_request}
+
+
+@router.post("/accounts/{user_id}/initiate-recovery")
+def initiate_account_recovery(
+    user_id: int,
+    data: RecoveryInitiateInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_admin(current_user)
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+    now = datetime.now(timezone.utc)
+    raw_token = secrets.token_urlsafe(32)
+    user.reset_token = verification_token_hash(raw_token)
+    user.reset_token_expires_at = now + timedelta(minutes=30)
+    db.add(AccountAuditLog(
+        actor_user_id=current_user.id,
+        target_user_id=user.id,
+        action="INITIATE_PASSWORD_RECOVERY",
+        reason=data.reason.strip(),
+        created_at=now,
+    ))
+    db.commit()
+    return {
+        "success": True,
+        "reset_token": raw_token,
+        "expires_at": user.reset_token_expires_at,
+        "message": "Short-lived recovery token created. Deliver it only through an independently verified contact method.",
     }
 
 
@@ -311,9 +464,9 @@ def trigger_backup(
     try:
         if engine is not None and engine.dialect.name != "sqlite":
             return {
-                "success": True,
-                "message": "PostgreSQL cloud database uses automated Point-in-Time Recovery (PITR) and managed snapshots.",
-                "backup_file": "managed-postgresql-pitr"
+                "success": False,
+                "message": "A PostgreSQL backup was not executed. Use the deployment provider's verified backup/PITR procedure.",
+                "backup_file": None,
             }
         backup_path = perform_database_backup()
         return {

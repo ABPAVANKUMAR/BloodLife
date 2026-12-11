@@ -1,21 +1,26 @@
 
+from datetime import date, timedelta
+
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.donor_profile import DonorProfile
 from app.models.blood_request import BloodRequest
+from app.models.user import User
+from app.models.deferral_policy import DeferralPolicy
+from app.services.compatibility_service import (
+    compatible_red_blood_cell_donor_groups,
+    is_valid_blood_group,
+)
 from app.services.location_service import calculate_distance_km, get_city_aliases
 
 
 RBC_COMPATIBILITY = {
-    "A+": ["A+", "A-", "O+", "O-"],
-    "A-": ["A-", "O-"],
-    "B+": ["B+", "B-", "O+", "O-"],
-    "B-": ["B-", "O-"],
-    "AB+": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"],
-    "AB-": ["A-", "B-", "AB-", "O-"],
-    "O+": ["O+", "O-"],
-    "O-": ["O-"]
+    recipient: list(donors)
+    for recipient, donors in {
+        group: compatible_red_blood_cell_donor_groups(group)
+        for group in ("A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-")
+    }.items()
 }
 
 
@@ -28,31 +33,39 @@ def find_compatible_donors(
     if radius_km not in (5, 10, 25, 50):
         raise ValueError("Radius must be 5, 10, 25 or 50 km")
 
-    compatible_groups = RBC_COMPATIBILITY.get(
-        blood_request.blood_group
-    )
+    if not is_valid_blood_group(blood_request.blood_group):
+        raise ValueError("Invalid blood group")
 
-    if not compatible_groups:
-        return []
+    compatible_groups = compatible_red_blood_cell_donor_groups(blood_request.blood_group)
 
     city_aliases = get_city_aliases(blood_request.city or "")
     city_filters = [DonorProfile.city.ilike(f"%{alias}%") for alias in city_aliases] if city_aliases else [DonorProfile.city.ilike(blood_request.city)]
 
     donors = (
         db.query(DonorProfile)
+        .join(User, User.id == DonorProfile.user_id)
         .filter(
             DonorProfile.user_id != blood_request.requester_id,
             or_(*city_filters),
-            DonorProfile.blood_group.in_(compatible_groups),
+            DonorProfile.blood_group.in_(tuple(compatible_groups)),
             DonorProfile.is_available.is_(True),
-            DonorProfile.discovery_consent.is_(True)
+            DonorProfile.discovery_consent.is_(True),
+            User.is_active.is_(True),
+            User.account_approval_status == "APPROVED",
         )
         .all()
     )
 
     matches = []
 
+    policy = db.query(DeferralPolicy).order_by(DeferralPolicy.id.desc()).first()
+    deferral_days = policy.deferral_days if policy else 90
+
     for donor in donors:
+        if donor.last_donation_date:
+            next_eligible = donor.last_donation_date + timedelta(days=deferral_days)
+            if next_eligible > date.today():
+                continue
 
         # Calculate distance only when both locations are available.
         if (

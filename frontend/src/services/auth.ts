@@ -5,6 +5,15 @@ export interface RegisterData {
   email: string
   password: string
   role: 'donor' | 'requester'
+  phone?: string
+  date_of_birth?: string
+  gender?: string
+  state?: string
+  district?: string
+  city?: string
+  pin_code?: string
+  terms_accepted: boolean
+  terms_version?: string
 }
 
 export interface LoginData {
@@ -24,6 +33,8 @@ export interface User {
   risk_score?: number
   risk_level?: string
   review_status?: string
+  account_approval_status?: string
+  email_admin_approved?: boolean
 }
 
 export interface LoginResponse {
@@ -34,6 +45,19 @@ export interface LoginResponse {
 
 export interface RegisterResponse extends User {
   verification_message: string
+  registration_reference: string
+  created_at: string
+}
+
+export interface AccountStatus {
+  registration_reference: string
+  submitted_at: string
+  account_type: string
+  account_status: string
+  email_review_status: string
+  profile_completion_status: string
+  information_request: string | null
+  rejection_reason: string | null
 }
 
 export interface MessageResponse {
@@ -87,6 +111,24 @@ export const getCurrentUser = async (): Promise<User> => {
   return response.data
 }
 
+export const getAccountStatus = async (registrationReference: string): Promise<AccountStatus> => {
+  const response = await api.get<AccountStatus>(
+    `/api/auth/account-status/${encodeURIComponent(registrationReference)}`
+  )
+  return response.data
+}
+
+export const submitRequestedInformation = async (
+  registrationReference: string,
+  information: string,
+): Promise<MessageResponse> => {
+  const response = await api.post<MessageResponse>('/api/auth/submit-information', {
+    registration_reference: registrationReference,
+    information,
+  })
+  return response.data
+}
+
 // Logout (local + server-side revocation)
 export const logoutUser = async (): Promise<void> => {
   try {
@@ -113,17 +155,6 @@ export const resetPassword = async (token: string, newPassword: string): Promise
   return response.data
 }
 
-// Verify Email
-export const verifyEmail = async (token: string): Promise<MessageResponse> => {
-  const response = await api.get<MessageResponse>(`/api/auth/verify-email?token=${encodeURIComponent(token)}`)
-  return response.data
-}
-
-// Resend Verification Email
-export const resendVerification = async (): Promise<MessageResponse> => {
-  const response = await api.post<MessageResponse>('/api/auth/resend-verification')
-  return response.data
-}
 
 // Delete Account (Tenant cleanup & self-service erasure)
 export const deleteMyAccount = async (confirmPhrase: string): Promise<MessageResponse> => {

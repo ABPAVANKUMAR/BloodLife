@@ -45,6 +45,28 @@ def serialize_donor_profile(profile: DonorProfile, user: User) -> DonorProfileRe
     res = DonorProfileResponse.model_validate(profile)
     res.full_name = user.full_name
     res.email = user.email
+    if profile.date_of_birth is None:
+        res.date_of_birth = user.date_of_birth
+    if profile.gender is None:
+        res.gender = user.gender
+    if profile.phone is not None:
+        res.phone = profile.phone
+    completed_fields = (
+        profile.blood_group,
+        profile.city,
+        profile.state,
+        profile.pin_code,
+        profile.date_of_birth,
+        profile.phone,
+        profile.address,
+        profile.last_donation_date,
+        profile.profile_photo_url,
+    )
+    res.profile_completion_percentage = round(sum(value is not None and value != "" for value in completed_fields) * 100 / len(completed_fields))
+    res.verified_contact_status = "UNVERIFIED"
+    if profile.phone and user.phone == profile.phone:
+        res.verified_contact_status = "PROFILE_PHONE_ON_FILE"
+    res.eligibility_status = "ELIGIBLE" if profile.is_available else "NOT_AVAILABLE"
     return res
 
 
@@ -79,6 +101,12 @@ def create_donor_profile(
     # Update full name on user if provided
     if profile_data.full_name and profile_data.full_name.strip():
         current_user.full_name = profile_data.full_name.strip()
+    if profile_data.phone:
+        current_user.phone = profile_data.phone
+    if profile_data.date_of_birth is not None:
+        current_user.date_of_birth = profile_data.date_of_birth
+    if profile_data.gender is not None:
+        current_user.gender = profile_data.gender
 
     # Auto-resolve coordinates if missing
     if data_dict.get("latitude") is None or data_dict.get("longitude") is None:
@@ -87,8 +115,10 @@ def create_donor_profile(
             data_dict["latitude"] = coords[0]
             data_dict["longitude"] = coords[1]
 
+    availability_status = data_dict.get("availability_status", "AVAILABLE")
     new_profile = DonorProfile(
         user_id=current_user.id,
+        is_available=availability_status == "AVAILABLE",
         **data_dict
     )
 
@@ -172,11 +202,17 @@ def update_donor_profile(
     # Update full name if supplied
     if profile_data.full_name is not None and profile_data.full_name.strip():
         current_user.full_name = profile_data.full_name.strip()
+    if profile_data.phone is not None:
+        current_user.phone = profile_data.phone
 
     update_data = profile_data.model_dump(
         exclude_unset=True,
         exclude={"full_name"}
     )
+    if "date_of_birth" in update_data:
+        current_user.date_of_birth = update_data["date_of_birth"]
+    if "gender" in update_data:
+        current_user.gender = update_data["gender"]
 
     for field in ("blood_group", "city"):
         if field in update_data and update_data[field] is None:
@@ -187,6 +223,9 @@ def update_donor_profile(
 
     for field, value in update_data.items():
         setattr(profile, field, value)
+
+    if "availability_status" in update_data:
+        profile.is_available = profile.availability_status == "AVAILABLE"
 
     # If coordinates are still missing or city changed without explicit coords, auto-geocode
     if (profile.latitude is None or profile.longitude is None) and profile.city:
@@ -233,6 +272,13 @@ def update_donor_availability(
         )
 
     profile.is_available = availability_data.is_available
+    if availability_data.availability_status:
+        profile.availability_status = availability_data.availability_status
+        profile.is_available = availability_data.availability_status == "AVAILABLE"
+    elif availability_data.is_available:
+        profile.availability_status = "AVAILABLE"
+    else:
+        profile.availability_status = "TEMPORARILY_UNAVAILABLE"
 
     try:
         db.commit()

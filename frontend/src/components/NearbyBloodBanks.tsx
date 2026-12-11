@@ -163,13 +163,13 @@ export default function NearbyBloodBanks({ city }: NearbyBloodBanksProps) {
             </h2>
           </div>
           <p className="mt-1 text-sm text-slate-500">
-            Find certified hospital blood centers and official blood banks with verified addresses and phone numbers.
+            Use this location directory to identify hospital blood centers and blood banks, then verify their license, availability, and contact details directly.
           </p>
         </div>
 
         <div className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800">
           <ShieldCheck size={14} />
-          Verified official records only
+Directory requires independent verification
         </div>
       </div>
 

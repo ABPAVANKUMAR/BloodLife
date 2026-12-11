@@ -153,10 +153,10 @@ const adminNavigation: NavigationGroup[] = [
   },
 ]
 
-function getNavigation(role: string, isVerified: boolean): NavigationGroup[] {
+function getNavigation(role: string, accountApproved: boolean, accountActive: boolean): NavigationGroup[] {
   if (role === 'admin') return adminNavigation
   const groups = role === 'donor' ? donorNavigation : requesterNavigation
-  if (isVerified) return groups
+  if (accountApproved && accountActive) return groups
 
   return [
     {
@@ -314,7 +314,7 @@ function SidebarItems({
 
 export function Breadcrumbs({ role }: { role: string }) {
   const location = useLocation()
-  const groups = getNavigation(role, true)
+  const groups = getNavigation(role, true, true)
   const activeItem = groups.flatMap((group) => group.items).find(
     (item) => item.anchor && `#${item.anchor}` === location.hash,
   )
@@ -342,7 +342,11 @@ export default function DashboardLayout({
   const location = useLocation()
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
-  const groups = useMemo(() => getNavigation(user.role, Boolean(user.is_verified)), [user.role, user.is_verified])
+  const groups = useMemo(() => getNavigation(
+    user.role,
+    user.account_approval_status === 'APPROVED',
+    user.is_active,
+  ), [user.role, user.account_approval_status, user.is_active])
   const handlers = { onNotifications, onSettings, onLogout, onAnalytics }
   const basePath = user.role === 'admin' ? '/admin' : user.role === 'donor' ? '/donor' : '/dashboard'
 

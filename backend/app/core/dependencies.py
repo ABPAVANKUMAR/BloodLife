@@ -48,19 +48,32 @@ def get_current_user(
         User.id == int(user_id)
     ).first()
 
-    if user is None or not user.is_active:
+    if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or inactive"
+            detail="User not found"
         )
+
+    approval_status = getattr(user, "account_approval_status", None)
+    if not approval_status:
+        approval_status = "APPROVED" if user.role == "admin" else "PENDING"
+    if user.role != "admin" and approval_status != "APPROVED":
+        detail = "Your account is awaiting administrator approval."
+        if approval_status == "REJECTED":
+            detail = "Your account registration was rejected."
+        elif approval_status == "SUSPENDED":
+            detail = "Your account has been suspended."
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+    if not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Your account is inactive.")
 
     return user
 
 
 def get_verified_user(user: User = Depends(get_current_user)):
-    if user.role != "admin" and not user.is_verified:
+    if user.role != "admin" and getattr(user, "account_approval_status", "PENDING") != "APPROVED":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Verify your email address before using donor or requester workflows.",
+            detail="Your account must be approved by an administrator before using BloodLife workflows.",
         )
     return user

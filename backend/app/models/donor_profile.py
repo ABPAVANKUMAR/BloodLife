@@ -33,6 +33,10 @@ class DonorProfile(Base):
             "longitude IS NULL OR (longitude >= -180 AND longitude <= 180)",
             name="check_donor_longitude"
         ),
+        CheckConstraint(
+            "availability_status IN ('AVAILABLE', 'TEMPORARILY_UNAVAILABLE', 'PERMANENTLY_UNAVAILABLE')",
+            name="check_donor_availability_status"
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -49,6 +53,20 @@ class DonorProfile(Base):
 
     phone = Column(String(20), nullable=True)
 
+    profile_photo_url = Column(String(500), nullable=True)
+
+    address = Column(String(300), nullable=True)
+
+    date_of_birth = Column(Date, nullable=True)
+
+    gender = Column(String(30), nullable=True)
+
+    state = Column(String(100), nullable=True)
+
+    district = Column(String(100), nullable=True)
+
+    pin_code = Column(String(20), nullable=True)
+
     city = Column(String(100), nullable=False, index=True)
 
     locality = Column(String(150), nullable=True)
@@ -62,6 +80,16 @@ class DonorProfile(Base):
         default=True,
         nullable=False
     )
+
+    availability_status = Column(
+        String(30),
+        default="AVAILABLE",
+        nullable=False
+    )
+
+    preferred_contact_method = Column(String(20), nullable=True)
+
+    emergency_available = Column(Boolean, default=False, nullable=False)
 
     discovery_consent = Column(
         Boolean,

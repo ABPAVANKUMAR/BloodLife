@@ -29,6 +29,14 @@ export interface DonorProfile {
   email?: string | null
   blood_group: BloodGroup
   phone: string | null
+  profile_photo_url?: string | null
+  address?: string | null
+  preferred_contact_method?: 'phone' | 'sms' | 'email' | null
+  emergency_available?: boolean
+  availability_status?: 'AVAILABLE' | 'TEMPORARILY_UNAVAILABLE' | 'PERMANENTLY_UNAVAILABLE'
+  profile_completion_percentage?: number
+  verified_contact_status?: string
+  eligibility_status?: string
   city: string
   locality: string | null
   latitude: number | null
@@ -36,18 +44,33 @@ export interface DonorProfile {
   is_available: boolean
   discovery_consent: boolean
   last_donation_date: string | null
+  date_of_birth?: string | null
+  gender?: string | null
+  state?: string | null
+  district?: string | null
+  pin_code?: string | null
 }
 
 export interface DonorProfileInput {
   blood_group: BloodGroup
   full_name?: string | null
   phone?: string | null
+  profile_photo_url?: string | null
+  address?: string | null
+  preferred_contact_method?: 'phone' | 'sms' | 'email' | null
+  emergency_available?: boolean
+  availability_status?: 'AVAILABLE' | 'TEMPORARILY_UNAVAILABLE' | 'PERMANENTLY_UNAVAILABLE'
   city: string
   locality?: string | null
   latitude?: number | null
   longitude?: number | null
   discovery_consent?: boolean
   last_donation_date?: string | null
+  date_of_birth?: string | null
+  gender?: string | null
+  state?: string | null
+  district?: string | null
+  pin_code?: string | null
 }
 
 // --------------------------------------------------
@@ -95,6 +118,9 @@ export interface BloodRequest {
   id: number
   requester_id: number
   blood_group: BloodGroup
+  component_type?: 'RED_BLOOD_CELLS' | 'PLASMA' | 'PLATELETS' | 'WHOLE_BLOOD'
+  request_classification?: 'EMERGENCY' | 'SCHEDULED'
+  expires_at?: string | null
   units_required: number
   units_fulfilled?: number
   hospital_name: string
@@ -108,12 +134,15 @@ export interface BloodRequest {
   urgency: RequestUrgency
   status: RequestStatus
   notes: string | null
+  cancellation_reason?: string | null
   created_at: string
   updated_at: string
 }
 
 export interface BloodRequestInput {
   blood_group: BloodGroup
+  component_type: 'RED_BLOOD_CELLS' | 'PLASMA' | 'PLATELETS' | 'WHOLE_BLOOD'
+  request_classification: 'EMERGENCY' | 'SCHEDULED'
   units_required: number
   hospital_name: string
   patient_name?: string | null
@@ -166,10 +195,13 @@ export const updateDonorProfile = async (data: Partial<DonorProfileInput>) => {
   return response.data
 }
 
-export const updateDonorAvailability = async (is_available: boolean) => {
+export const updateDonorAvailability = async (
+  is_available: boolean,
+  availability_status?: 'AVAILABLE' | 'TEMPORARILY_UNAVAILABLE' | 'PERMANENTLY_UNAVAILABLE',
+) => {
   const response = await api.patch<DonorProfile>(
     '/api/donors/me/availability',
-    { is_available }
+    { is_available, availability_status }
   )
   return response.data
 }
@@ -244,9 +276,13 @@ export const createBloodRequest = async (data: BloodRequestInput) => {
 
 export const updateBloodRequestStatus = async (
   requestId: number,
-  status: 'matched' | 'fulfilled' | 'cancelled'
+  status: 'matched' | 'fulfilled' | 'cancelled',
+  cancellationReason?: string,
 ) => {
-  const response = await api.patch<BloodRequest>(`/api/requests/${requestId}/status`, { status })
+  const response = await api.patch<BloodRequest>(`/api/requests/${requestId}/status`, {
+    status,
+    cancellation_reason: cancellationReason,
+  })
   return response.data
 }
 

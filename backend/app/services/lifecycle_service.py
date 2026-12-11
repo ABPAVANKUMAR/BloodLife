@@ -18,6 +18,7 @@ from app.models.certificate import Certificate
 from app.models.deferral_policy import DeferralPolicy
 from app.models.donation_audit_log import DonationAuditLog
 from app.services.matching_service import find_compatible_donors
+from app.services.compatibility_service import is_red_blood_cell_compatible
 from app.services.certificate_service import (
     generate_unique_certificate_number,
     generate_verification_code,
@@ -85,6 +86,17 @@ def record_audit_log(
     return log
 
 
+def notification_preference_enabled(db: Session, recipient_user_id: int, notification_type: str) -> bool:
+    recipient = db.query(User).filter(User.id == recipient_user_id).first()
+    if recipient is None:
+        return True
+    if notification_type in ("account_application", "recovery_request", "account_information_request"):
+        return recipient.notification_account_updates
+    if notification_type in ("blood_request_match", "donor_match_found"):
+        return recipient.notification_match_updates
+    return recipient.notification_request_updates
+
+
 def upsert_notification(
     db: Session,
     recipient_user_id: int,
@@ -98,6 +110,15 @@ def upsert_notification(
     (request_id, recipient_user_id, notification_type) so multiple donors
     acting on the same request never trigger an IntegrityError.
     """
+    if not notification_preference_enabled(db, recipient_user_id, notification_type):
+        return Notification(
+            recipient_user_id=recipient_user_id,
+            request_id=request_id,
+            notification_type=notification_type,
+            title=title,
+            message=message,
+            is_read=True,
+        )
     now_utc = datetime.now(timezone.utc)
     for obj in db.new:
         if (
@@ -263,6 +284,8 @@ def create_participations_for_request(
             ).first()
 
             if not existing_notif:
+                if not notification_preference_enabled(db, donor.user_id, "blood_request_match"):
+                    continue
                 notif = Notification(
                     recipient_user_id=donor.user_id,
                     request_id=blood_request.id,
@@ -338,6 +361,16 @@ def donor_accept_request(
             detail="This blood request is already closed, cancelled, or fulfilled"
         )
 
+    expires_at = blood_req.expires_at
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at is not None and expires_at <= datetime.now(timezone.utc):
+        blood_req.status = "cancelled"
+        blood_req.cancellation_reason = "Request expired automatically"
+        blood_req.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This blood request has expired")
+
     if blood_req.requester_id == donor_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -349,6 +382,16 @@ def donor_accept_request(
         DonorProfile.id == part.donor_id
     ).first()
     if donor_profile:
+        if not donor_profile.is_available or getattr(donor_profile, "availability_status", "AVAILABLE") != "AVAILABLE":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This donor profile is not currently available for matching.",
+            )
+        if not is_red_blood_cell_compatible(donor_profile.blood_group, blood_req.blood_group):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This donor blood group is not red blood cell compatible with the request.",
+            )
         eligibility = calculate_donor_eligibility(db, donor_profile)
         if not eligibility["is_currently_eligible"]:
             raise HTTPException(

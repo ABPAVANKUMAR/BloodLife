@@ -186,7 +186,7 @@ export default function NearbyDonorMap({ city }: NearbyDonorMapProps) {
         <div className="flex items-start gap-2.5">
           <ShieldCheck className="mt-0.5 shrink-0 text-red-600" size={17} />
           <div>
-            <span className="font-semibold text-slate-800">Strict Donor Privacy Guarantee: </span>
+            <span className="font-semibold text-slate-800">Donor Privacy Protection: </span>
             To safeguard voluntary donors from unsolicited contacts and harassment, personal phone numbers and exact residential street addresses are never publicly published. Locations on the map are generalized to approximately 1 km². Coordination occurs securely through the BloodLife request network.
           </div>
         </div>
