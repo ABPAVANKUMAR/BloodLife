@@ -45,6 +45,19 @@ export interface LoginResponse {
 
 export interface RegisterResponse extends User {
   verification_message: string
+  registration_reference: string
+  created_at: string
+}
+
+export interface AccountStatus {
+  registration_reference: string
+  submitted_at: string
+  account_type: string
+  account_status: string
+  email_review_status: string
+  profile_completion_status: string
+  information_request: string | null
+  rejection_reason: string | null
 }
 
 export interface MessageResponse {
@@ -95,6 +108,24 @@ export const loginUser = async (data: LoginData): Promise<LoginResponse> => {
 // Get the currently logged-in user
 export const getCurrentUser = async (): Promise<User> => {
   const response = await api.get<User>('/api/auth/me')
+  return response.data
+}
+
+export const getAccountStatus = async (registrationReference: string): Promise<AccountStatus> => {
+  const response = await api.get<AccountStatus>(
+    `/api/auth/account-status/${encodeURIComponent(registrationReference)}`
+  )
+  return response.data
+}
+
+export const submitRequestedInformation = async (
+  registrationReference: string,
+  information: string,
+): Promise<MessageResponse> => {
+  const response = await api.post<MessageResponse>('/api/auth/submit-information', {
+    registration_reference: registrationReference,
+    information,
+  })
   return response.data
 }
 

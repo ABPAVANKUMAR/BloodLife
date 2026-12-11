@@ -22,6 +22,13 @@ export interface AccountReviewItem {
   is_verified: boolean
   email_verification_status: string
   email_verified_at: string | null
+  email_review_method?: string | null
+  email_reviewed_at?: string | null
+  email_reviewed_by?: number | null
+  email_review_note?: string | null
+  registration_reference?: string | null
+  profile_completion_status?: string
+  account_information_request?: string | null
   risk_score: number
   risk_level: string
   risk_signals: string[]
@@ -94,5 +101,26 @@ export const reviewAccount = async (
 
 export const getAccountAuditHistory = async (userId: number): Promise<AccountAuditEntry[]> => {
   const response = await api.get<AccountAuditEntry[]>(`/api/admin/accounts/${userId}/audit`)
+  return response.data
+}
+
+export const reviewAccountEmail = async (
+  userId: number,
+  action: 'review_pending' | 'reviewed' | 'verified_manually' | 'rejected',
+  evidenceNote: string,
+  reason = '',
+  method?: string,
+) => {
+  const response = await api.post(`/api/admin/accounts/${userId}/email-review`, {
+    action,
+    evidence_note: evidenceNote,
+    reason,
+    method,
+  })
+  return response.data
+}
+
+export const requestAccountInformation = async (userId: number, message: string) => {
+  const response = await api.post(`/api/admin/accounts/${userId}/request-information`, { message })
   return response.data
 }

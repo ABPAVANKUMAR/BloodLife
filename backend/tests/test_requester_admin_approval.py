@@ -38,7 +38,8 @@ def create_user_helper(client: TestClient, role: str, name_prefix: str = "User")
         "full_name": f"{name_prefix} {uid}",
         "email": email,
         "password": password,
-        "role": reg_role
+        "role": reg_role,
+        "terms_accepted": True,
     })
 
     db = SessionLocal()
@@ -46,6 +47,10 @@ def create_user_helper(client: TestClient, role: str, name_prefix: str = "User")
     u.is_verified = True
     u.email_verification_status = "VERIFIED"
     u.email_verified_at = datetime.now(timezone.utc)
+    u.account_approval_status = "APPROVED"
+    u.email_admin_approved = True
+    u.is_active = True
+    u.review_status = "APPROVED"
     if role == "admin":
         u.role = "admin"
     db.commit()

@@ -177,7 +177,7 @@ function DashboardPage() {
       }
 
       setUser(currentUser)
-      if (!currentUser.is_verified && currentUser.role !== 'admin') {
+      if (!currentUser.is_active) {
         setRequests([])
         setNotifications([])
         setUnreadCount(0)

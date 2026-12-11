@@ -125,6 +125,14 @@ def migrate_database_schema():
                         ("last_failed_login_at", "TIMESTAMPTZ"),
                         ("email_verification_status", "VARCHAR(30) NOT NULL DEFAULT 'PENDING_VERIFICATION'"),
                         ("email_verified_at", "TIMESTAMPTZ"),
+                        ("email_review_method", "VARCHAR(100)"),
+                        ("email_reviewed_at", "TIMESTAMPTZ"),
+                        ("email_reviewed_by", "INTEGER"),
+                        ("email_review_note", "TEXT"),
+                        ("registration_reference", "VARCHAR(40)"),
+                        ("profile_completion_status", "VARCHAR(30) NOT NULL DEFAULT 'INCOMPLETE'"),
+                        ("account_information_request", "TEXT"),
+                        ("account_information_submitted_at", "TIMESTAMPTZ"),
                         ("verification_token", "VARCHAR(255)"),
                         ("verification_token_expires_at", "TIMESTAMPTZ"),
                         ("verification_sent_at", "TIMESTAMPTZ"),
@@ -169,6 +177,22 @@ def migrate_database_schema():
                         "UPDATE users SET account_approval_status = 'SUSPENDED', is_active = FALSE "
                         "WHERE review_status = 'SUSPENDED'"
                     ))
+                    conn.execute(text(
+                        "UPDATE users SET registration_reference = 'BL-LEGACY-' || id "
+                        "WHERE registration_reference IS NULL"
+                    ))
+                    conn.execute(text(
+                        "UPDATE users SET email_verification_status = 'NOT_REVIEWED' "
+                        "WHERE email_verification_status IN ('PENDING_VERIFICATION', 'ADMIN_APPROVAL_REQUIRED')"
+                    ))
+                    conn.execute(text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_registration_reference "
+                        "ON users (registration_reference)"
+                    ))
+                    if insp.has_table("notifications"):
+                        conn.execute(text(
+                            "ALTER TABLE notifications ALTER COLUMN request_id DROP NOT NULL"
+                        ))
                     conn.execute(text(
                         "CREATE INDEX IF NOT EXISTS ix_users_registration_fingerprint "
                         "ON users (registration_fingerprint)"
@@ -255,6 +279,14 @@ def migrate_database_schema():
                 ("last_failed_login_at", "DATETIME"),
                 ("email_verification_status", "VARCHAR(30) NOT NULL DEFAULT 'PENDING_VERIFICATION'"),
                 ("email_verified_at", "DATETIME"),
+                ("email_review_method", "VARCHAR(100)"),
+                ("email_reviewed_at", "DATETIME"),
+                ("email_reviewed_by", "INTEGER"),
+                ("email_review_note", "TEXT"),
+                ("registration_reference", "VARCHAR(40)"),
+                ("profile_completion_status", "VARCHAR(30) NOT NULL DEFAULT 'INCOMPLETE'"),
+                ("account_information_request", "TEXT"),
+                ("account_information_submitted_at", "DATETIME"),
                 ("verification_resend_count", "INTEGER NOT NULL DEFAULT 0"),
                 ("verification_resend_window_started_at", "DATETIME"),
                 ("verification_failed_attempts", "INTEGER NOT NULL DEFAULT 0"),
@@ -296,6 +328,14 @@ def migrate_database_schema():
                 "WHERE review_status = 'SUSPENDED'"
             ))
             conn.execute(text(
+                "UPDATE users SET registration_reference = 'BL-LEGACY-' || id "
+                "WHERE registration_reference IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE users SET email_verification_status = 'NOT_REVIEWED' "
+                "WHERE email_verification_status IN ('PENDING_VERIFICATION', 'ADMIN_APPROVAL_REQUIRED')"
+            ))
+            conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_users_registration_fingerprint "
                 "ON users (registration_fingerprint)"
             ))
@@ -309,6 +349,36 @@ def migrate_database_schema():
                 conn.execute(text("ALTER TABLE users ADD COLUMN reset_token VARCHAR(255)"))
             if "reset_token_expires_at" not in user_cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN reset_token_expires_at DATETIME"))
+            notif_cols = conn.execute(text("PRAGMA table_info(notifications)")).fetchall()
+            notif_request = next((col for col in notif_cols if col[1] == "request_id"), None)
+            if notif_request and notif_request[3]:
+                conn.execute(text("ALTER TABLE notifications RENAME TO notifications_legacy"))
+                conn.execute(text("""
+                    CREATE TABLE notifications (
+                        id INTEGER PRIMARY KEY,
+                        recipient_user_id INTEGER NOT NULL,
+                        request_id INTEGER,
+                        notification_type VARCHAR(50) NOT NULL,
+                        title VARCHAR(200) NOT NULL,
+                        message TEXT NOT NULL,
+                        is_read BOOLEAN NOT NULL DEFAULT 0,
+                        created_at DATETIME NOT NULL,
+                        read_at DATETIME,
+                        FOREIGN KEY(recipient_user_id) REFERENCES users(id) ON DELETE CASCADE,
+                        FOREIGN KEY(request_id) REFERENCES blood_requests(id) ON DELETE CASCADE,
+                        UNIQUE(request_id, recipient_user_id, notification_type)
+                    )
+                """))
+                conn.execute(text("""
+                    INSERT INTO notifications (
+                        id, recipient_user_id, request_id, notification_type, title, message,
+                        is_read, created_at, read_at
+                    )
+                    SELECT id, recipient_user_id, request_id, notification_type, title, message,
+                           is_read, created_at, read_at
+                    FROM notifications_legacy
+                """))
+                conn.execute(text("DROP TABLE notifications_legacy"))
             dp_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(donor_profiles)")).fetchall()]
             for col_name, col_type in [
                 ("date_of_birth", "DATE"),

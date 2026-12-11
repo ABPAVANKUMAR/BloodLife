@@ -32,7 +32,8 @@ def register_and_login(client: TestClient, role: str, prefix: str):
         "full_name": f"{prefix} {uid}",
         "email": email,
         "password": password,
-        "role": reg_role
+        "role": reg_role,
+        "terms_accepted": True,
     })
     assert r.status_code == 201, f"Register failed: {r.text}"
 
@@ -41,6 +42,10 @@ def register_and_login(client: TestClient, role: str, prefix: str):
     u.is_verified = True
     u.email_verification_status = "VERIFIED"
     u.email_verified_at = datetime.now(timezone.utc)
+    u.account_approval_status = "APPROVED"
+    u.email_admin_approved = True
+    u.is_active = True
+    u.review_status = "APPROVED"
     if role == "admin":
         u.role = "admin"
     db.commit()

@@ -1,5 +1,7 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import re
+import secrets
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -12,6 +14,7 @@ from app.models.donor_profile import DonorProfile
 from app.models.notification import Notification
 from app.models.wbc_record import WBCRecord
 from app.models.donation_participation import DonationParticipation
+from app.models.account_audit_log import AccountAuditLog
 
 from app.schemas.auth import (
     UserRegister,
@@ -22,7 +25,8 @@ from app.schemas.auth import (
     ForgotPasswordRequest,
     ResetPasswordRequest,
     AccountDeleteRequest,
-    MessageResponse
+    MessageResponse,
+    InformationSubmissionRequest,
 )
 
 from app.core.security import (
@@ -30,6 +34,8 @@ from app.core.security import (
     verify_password,
     create_access_token,
     revoke_token,
+    decode_access_token,
+    is_token_revoked,
 )
 
 from app.services.account_risk_service import (
@@ -37,6 +43,7 @@ from app.services.account_risk_service import (
     recent_registration_count,
     registration_fingerprint,
     update_user_risk,
+    verification_token_hash,
 )
 from app.core.dependencies import get_current_user
 
@@ -94,6 +101,7 @@ def register_user(
             )
 
     now = datetime.now(timezone.utc)
+    registration_reference = f"BL-{secrets.token_hex(16).upper()}"
     fingerprint = registration_fingerprint(
         request.client.host if request.client else None
     )
@@ -105,9 +113,11 @@ def register_user(
         role=user_data.role,
         account_approval_status="PENDING",
         email_admin_approved=False,
-        email_verification_status="ADMIN_APPROVAL_REQUIRED",
+        email_verification_status="NOT_REVIEWED",
         is_verified=False,
         is_active=False,
+        registration_reference=registration_reference,
+        profile_completion_status="PENDING_REVIEW",
         terms_accepted=True,
         terms_accepted_at=now,
         terms_version=user_data.terms_version,
@@ -140,6 +150,26 @@ def register_user(
             detail="Registration could not be completed with the provided details."
         )
 
+    # Internal admin notification: no email or third-party delivery is used.
+    admins = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).all()
+    for admin in admins:
+        existing = db.query(Notification).filter(
+            Notification.recipient_user_id == admin.id,
+            Notification.request_id.is_(None),
+            Notification.notification_type == "account_application",
+            Notification.title == f"New account application {registration_reference}",
+        ).first()
+        if not existing:
+            db.add(Notification(
+                recipient_user_id=admin.id,
+                request_id=None,
+                notification_type="account_application",
+                title=f"New account application {registration_reference}",
+                message=f"{new_user.full_name} submitted a {new_user.role} registration for administrator review.",
+                is_read=False,
+            ))
+    db.commit()
+
     delivery_message = "Registration submitted. Your account is awaiting administrator approval."
     return {
         "id": new_user.id,
@@ -156,12 +186,74 @@ def register_user(
         "verification_message": delivery_message,
         "account_approval_status": new_user.account_approval_status,
         "email_admin_approved": new_user.email_admin_approved,
+        "registration_reference": new_user.registration_reference,
+        "created_at": new_user.created_at,
+        "profile_completion_status": new_user.profile_completion_status,
     }
 
 
 # --------------------------------------------------
 # LOGIN USER
 # --------------------------------------------------
+
+@router.get("/account-status/{registration_reference}")
+def get_registration_status(registration_reference: str, db: Session = Depends(get_db)):
+    user = db.query(User).filter(
+        User.registration_reference == registration_reference.strip().upper()
+    ).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Registration reference was not found.",
+        )
+    return {
+        "registration_reference": user.registration_reference,
+        "submitted_at": user.created_at,
+        "account_type": user.role,
+        "account_status": user.account_approval_status,
+        "email_review_status": user.email_verification_status,
+        "profile_completion_status": user.profile_completion_status,
+        "information_request": user.account_information_request,
+        "rejection_reason": user.flagged_reason if user.account_approval_status == "REJECTED" else None,
+    }
+
+
+@router.post("/submit-information")
+def submit_requested_information(
+    data: InformationSubmissionRequest,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+):
+    if credentials is not None:
+        if credentials.scheme.lower() != "bearer" or is_token_revoked(credentials.credentials):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+        try:
+            payload = decode_access_token(credentials.credentials)
+            user_id = int(payload.get("sub"))
+        except Exception:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired access token")
+        user = db.query(User).filter(User.id == user_id).first()
+    else:
+        registration_reference = (data.registration_reference or "").strip().upper()
+        if not re.fullmatch(r"BL-[A-F0-9]{32}", registration_reference):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="A valid registration reference is required")
+        user = db.query(User).filter(User.registration_reference == registration_reference).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
+    if user.profile_completion_status != "NEEDS_INFORMATION":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="There is no outstanding information request for this account.")
+    user.profile_completion_status = "SUBMITTED"
+    user.account_information_submitted_at = datetime.now(timezone.utc)
+    db.add(AccountAuditLog(
+        actor_user_id=user.id,
+        target_user_id=user.id,
+        action="INFORMATION_SUBMITTED",
+        reason=data.information.strip(),
+        created_at=datetime.now(timezone.utc),
+    ))
+    db.commit()
+    return {"success": True, "message": "The additional information was submitted for review."}
+
 
 @router.post(
     "/login",
@@ -272,9 +364,31 @@ def forgot_password(
     data: ForgotPasswordRequest,
     db: Session = Depends(get_db)
 ):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Password reset by email is unavailable. Please contact an administrator.",
+    normalized_email = data.email.strip().lower()
+    user = db.query(User).filter(func.lower(User.email) == normalized_email).first()
+    if user:
+        now = datetime.now(timezone.utc)
+        db.add(AccountAuditLog(
+            actor_user_id=0,
+            target_user_id=user.id,
+            action="RECOVERY_REQUESTED",
+            reason="Administrator-assisted password recovery requested. No email was sent.",
+            created_at=now,
+        ))
+        admins = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).all()
+        for admin in admins:
+            db.add(Notification(
+                recipient_user_id=admin.id,
+                request_id=None,
+                notification_type="recovery_request",
+                title=f"Password recovery request - {user.registration_reference or user.email}",
+                message="A registered account requested administrator-assisted password recovery.",
+                is_read=False,
+            ))
+        db.commit()
+    return MessageResponse(
+        message="Your recovery request was recorded for administrator review. BloodLife does not send password-reset email.",
+        success=True,
     )
 
 
@@ -290,9 +404,23 @@ def reset_password(
     data: ResetPasswordRequest,
     db: Session = Depends(get_db)
 ):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Password reset by email is unavailable. Please contact an administrator.",
+    token_hash = verification_token_hash(data.token)
+    user = db.query(User).filter(User.reset_token == token_hash).first()
+    now = datetime.now(timezone.utc)
+    if not user or not user.reset_token_expires_at or user.reset_token_expires_at <= now:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This password reset token is invalid or has expired.",
+        )
+    user.hashed_password = hash_password(data.new_password)
+    user.reset_token = None
+    user.reset_token_expires_at = None
+    user.failed_login_attempts = 0
+    user.last_failed_login_at = None
+    db.commit()
+    return MessageResponse(
+        message="Your password was reset securely. This reset link cannot be reused.",
+        success=True,
     )
 
 

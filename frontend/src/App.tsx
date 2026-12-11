@@ -30,6 +30,7 @@ import PrivacyPolicyPage from './pages/PrivacyPolicyPage'
 import TermsPage from './pages/TermsPage'
 import ErrorBoundary from './components/ErrorBoundary'
 import PublicNavbar from './components/navigation/PublicNavbar'
+import AccountUnderReviewPage from './pages/AccountUnderReviewPage'
 
 // --------------------------------------------------
 // HOME PAGE
@@ -510,6 +511,7 @@ function App() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/login" element={<AuthRoute />} />
+        <Route path="/account-under-review" element={<AccountUnderReviewPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/donor" element={<DashboardPage />} />
         <Route path="/admin" element={<DashboardPage />} />

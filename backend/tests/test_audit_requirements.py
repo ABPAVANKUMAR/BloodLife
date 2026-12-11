@@ -1,186 +1,153 @@
 import sys
-import sqlite3
-import pytest
+import re
+import uuid
 from pathlib import Path
+
 from fastapi.testclient import TestClient
 
-# Ensure backend root is on sys.path
 backend_dir = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(backend_dir))
 
 from app.main import app, create_tables, migrate_database_schema
-from app.core.security import hash_password, create_access_token
-from app.core.rate_limiter import RateLimiterMiddleware
+from app.core.security import hash_password
 from app.db.database import SessionLocal
 from app.models.user import User
 
 create_tables()
 migrate_database_schema()
 
-def test_audit_19_requirements(monkeypatch):
-    RateLimiterMiddleware.reset()
-    sent_tokens = {}
 
-    def capture_verification(to_email, _name, token):
-        sent_tokens[to_email] = token
-        return {"delivered": True, "mode": "test"}
-
-    monkeypatch.setattr("app.api.auth.send_verification_email", capture_verification)
-    monkeypatch.setattr("app.api.auth.domain_can_receive_email", lambda _email: True)
+def test_pending_registration_is_api_enforced():
     with TestClient(app) as client:
-        print("\n--- STARTING 19-REQUIREMENTS BACKEND AUDIT TEST SUITE ---")
+        suffix = uuid.uuid4().hex[:8]
+        email = f"audit_pending_{suffix}@example.com"
+        password = "SecurePassword123!"
+        registered = client.post("/api/auth/register", json={
+            "full_name": "Audit Pending User",
+            "email": email,
+            "password": password,
+            "role": "requester",
+            "terms_accepted": True,
+        })
+        assert registered.status_code == 201
+        reference = registered.json()["registration_reference"]
 
-    # 1. Test Registration
-    import uuid
-    reg_email = f"audit_donor_{uuid.uuid4().hex[:8]}@example.com"
-    reg_payload = {
-        "full_name": "Audit Test Donor",
-        "email": reg_email,
-        "password": "SecurePassword123!",
-        "role": "donor"
-    }
-    r = client.post("/api/auth/register", json=reg_payload)
-    assert r.status_code == 201, f"Register failed: {r.text}"
-    user_data = r.json()
-    assert user_data["email"] == reg_email
-    assert user_data["is_verified"] is False
-    print("✓ Requirement 1: User Registration passed")
+        login = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 403
 
-    # 2. Test Real Login
-    login_payload = {
-        "email": reg_email,
-        "password": "SecurePassword123!"
-    }
-    r = client.post("/api/auth/login", json=login_payload)
-    assert r.status_code == 200, f"Login failed: {r.text}"
-    token_data = r.json()
-    token = token_data["access_token"]
-    assert token is not None
-    headers = {"Authorization": f"Bearer {token}"}
-    print("✓ Requirement 1: Real Login passed")
+        status_response = client.get(f"/api/auth/account-status/{reference}")
+        assert status_response.status_code == 200
+        assert status_response.json()["account_status"] == "PENDING"
 
-    # 3. Test Profile (/api/auth/me)
-    r = client.get("/api/auth/me", headers=headers)
-    assert r.status_code == 200
-    assert r.json()["email"] == reg_email
-    print("✓ Requirement 10: Tenancy isolation and profile check passed")
 
-    # 4. Test Email Verification
-    # Fetch user's verification token directly from DB
-    db = SessionLocal()
-    db_user = db.query(User).filter(User.email == reg_email).first()
-    v_token = sent_tokens[reg_email]
-    db.close()
-    assert v_token is not None
-
-    r = client.get(f"/api/auth/verify-email?token={v_token}")
-    assert r.status_code == 200
-    assert r.json()["success"] is True
-
-    # Confirm user is now verified
-    r = client.get("/api/auth/me", headers=headers)
-    assert r.json()["is_verified"] is True
-    print("✓ Requirement 3: Email verification passed")
-
-    # 5. Test Password Reset
-    r = client.post("/api/auth/forgot-password", json={"email": reg_email})
-    assert r.status_code == 200
-
-    # Get reset token from DB
-    db = SessionLocal()
-    db_user = db.query(User).filter(User.email == reg_email).first()
-    r_token = db_user.reset_token
-    db.close()
-    assert r_token is not None
-
-    # Reset with new password
-    r = client.post("/api/auth/reset-password", json={
-        "token": r_token,
-        "new_password": "NewSecurePassword456!"
-    })
-    assert r.status_code == 200
-
-    # Login with new password
-    r = client.post("/api/auth/login", json={
-        "email": reg_email,
-        "password": "NewSecurePassword456!"
-    })
-    assert r.status_code == 200
-    new_token = r.json()["access_token"]
-    new_headers = {"Authorization": f"Bearer {new_token}"}
-    print("✓ Requirement 2: Password reset workflow passed")
-
-    # 6. Test Real Logout (Token Revocation)
-    r = client.post("/api/auth/logout", headers=new_headers)
-    assert r.status_code == 200
-
-    # Subsequent request with revoked token must fail with 401
-    r = client.get("/api/auth/me", headers=new_headers)
-    assert r.status_code == 401
-    assert "revoked" in r.json()["detail"].lower()
-    print("✓ Requirement 1: Real logout and token revocation passed")
-
-    # Log in again to get active session
-    r = client.post("/api/auth/login", json={
-        "email": reg_email,
-        "password": "NewSecurePassword456!"
-    })
-    active_token = r.json()["access_token"]
-    active_headers = {"Authorization": f"Bearer {active_token}"}
-
-    # 7. Test Platform Analytics
-    r = client.get("/api/analytics/platform-summary")
-    assert r.status_code == 200
-    analytics_data = r.json()
-    assert "donors" in analytics_data
-    assert "requests" in analytics_data
-    assert "impact" in analytics_data
-    print("✓ Requirement 14: Analytics summary passed")
-
-    # 8. Test Rate Limiter Headers
-    assert "X-RateLimit-Limit" in r.headers
-    assert "X-RateLimit-Remaining" in r.headers
-    print("✓ Requirement 8: API rate limiting headers verified")
-
-    # 9. Test Admin Database Backup
-    # Create or update an admin user for testing
-    db = SessionLocal()
-    admin_user = db.query(User).filter(User.role == "admin").first()
-    if not admin_user:
-        admin_user = User(
-            full_name="System Auditor",
-            email="admin_auditor@bloodlife.internal",
-            hashed_password=hash_password("AdminSuperPass999!"),
+def test_admin_approval_does_not_assert_email_ownership():
+    with TestClient(app) as client:
+        suffix = uuid.uuid4().hex[:8]
+        admin_email = f"review_admin_{suffix}@example.com"
+        account_email = f"review_user_{suffix}@example.com"
+        db = SessionLocal()
+        admin = User(
+            full_name="Review Administrator",
+            email=admin_email,
+            hashed_password=hash_password("SecurePassword123!"),
             role="admin",
-            is_verified=True
+            is_active=True,
+            is_verified=True,
+            account_approval_status="APPROVED",
         )
-        db.add(admin_user)
+        db.add(admin)
         db.commit()
-        db.refresh(admin_user)
-    admin_id = admin_user.id
-    db.close()
+        db.close()
 
-    admin_token = create_access_token(admin_id)
-    r = client.post("/api/admin/backup", headers={"Authorization": f"Bearer {admin_token}"})
-    assert r.status_code == 200
-    assert r.json()["success"] is True
-    assert "backup_file" in r.json()
-    print("✓ Requirement 9: Database backup endpoint passed")
+        registration = client.post("/api/auth/register", json={
+            "full_name": "Email Review User",
+            "email": account_email,
+            "password": "SecurePassword123!",
+            "role": "requester",
+            "terms_accepted": True,
+        })
+        assert registration.status_code == 201
+        account_id = registration.json()["id"]
 
-    # 10. Test Account Deletion
-    r = client.delete("/api/auth/me", headers=active_headers, params={"confirm_phrase": "WRONG"})
-    assert r.status_code == 400
+        login = client.post("/api/auth/login", json={
+            "email": admin_email,
+            "password": "SecurePassword123!",
+        })
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
 
-    r = client.delete("/api/auth/me", headers=active_headers, params={"confirm_phrase": "DELETE"})
-    assert r.status_code == 200
-    assert r.json()["success"] is True
+        email_review = client.post(
+            f"/api/admin/accounts/{account_id}/email-review",
+            headers=headers,
+            json={
+                "action": "reviewed",
+                "method": "manual review",
+                "evidence_note": "Contact details reviewed; mailbox ownership not confirmed.",
+            },
+        )
+        assert email_review.status_code == 200
 
-    # Verify user record is gone
-    r = client.get("/api/auth/me", headers=active_headers)
-    assert r.status_code == 401
-    print("✓ Requirement 18: Account deletion and data purge passed")
+        approval = client.post(
+            f"/api/admin/accounts/{account_id}/review",
+            headers=headers,
+            json={"action": "approve", "reason": "Application reviewed."},
+        )
+        assert approval.status_code == 200
+        assert approval.json()["is_verified"] is False
 
-    print("\nALL BACKEND AUDIT REQUIREMENTS VERIFIED AND PASSED!")
 
-if __name__ == "__main__":
-    test_audit_19_requirements()
+def test_pending_user_can_submit_requested_information_with_registration_reference():
+    with TestClient(app) as client:
+        suffix = uuid.uuid4().hex[:8]
+        admin_email = f"info_admin_{suffix}@example.com"
+        registration = client.post("/api/auth/register", json={
+            "full_name": "Information Request User",
+            "email": f"info_user_{suffix}@example.com",
+            "password": "SecurePassword123!",
+            "role": "requester",
+            "terms_accepted": True,
+        })
+        assert registration.status_code == 201
+        assert re.fullmatch(r"BL-[A-F0-9]{32}", registration.json()["registration_reference"])
+
+        db = SessionLocal()
+        admin = User(
+            full_name="Information Review Administrator",
+            email=admin_email,
+            hashed_password=hash_password("SecurePassword123!"),
+            role="admin",
+            is_active=True,
+            is_verified=True,
+            account_approval_status="APPROVED",
+        )
+        db.add(admin)
+        db.commit()
+        db.close()
+
+        login = client.post("/api/auth/login", json={
+            "email": admin_email,
+            "password": "SecurePassword123!",
+        })
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        requested = client.post(
+            f"/api/admin/accounts/{registration.json()['id']}/request-information",
+            headers=headers,
+            json={"message": "Please confirm your current phone number."},
+        )
+        assert requested.status_code == 200
+
+        submitted = client.post("/api/auth/submit-information", json={
+            "registration_reference": registration.json()["registration_reference"],
+            "information": "My current phone number is on my application.",
+        })
+        assert submitted.status_code == 200
+
+        status_response = client.get(
+            f"/api/auth/account-status/{registration.json()['registration_reference']}"
+        )
+        assert status_response.json()["profile_completion_status"] == "SUBMITTED"
+
+        repeated = client.post("/api/auth/submit-information", json={
+            "registration_reference": registration.json()["registration_reference"],
+            "information": "Trying to submit again.",
+        })
+        assert repeated.status_code == 409

@@ -68,6 +68,14 @@ class User(Base):
         String(30), default="PENDING_VERIFICATION", nullable=False
     )
     email_verified_at = Column(DateTime(timezone=True), nullable=True)
+    email_review_method = Column(String(100), nullable=True)
+    email_reviewed_at = Column(DateTime(timezone=True), nullable=True)
+    email_reviewed_by = Column(Integer, nullable=True)
+    email_review_note = Column(Text, nullable=True)
+    registration_reference = Column(String(40), unique=True, index=True, nullable=True)
+    profile_completion_status = Column(String(30), default="INCOMPLETE", nullable=False)
+    account_information_request = Column(Text, nullable=True)
+    account_information_submitted_at = Column(DateTime(timezone=True), nullable=True)
     verification_token = Column(String(255), nullable=True)
 
     verification_token_expires_at = Column(DateTime(timezone=True), nullable=True)

@@ -66,12 +66,18 @@ class UserResponse(BaseModel):
     review_status: str = "NOT_REQUIRED"
     account_approval_status: str = "PENDING"
     email_admin_approved: bool = False
+    registration_reference: str | None = None
+    created_at: datetime | None = None
+    profile_completion_status: str = "INCOMPLETE"
+    account_information_request: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class RegisterResponse(UserResponse):
     verification_message: str
+    registration_reference: str
+    created_at: datetime
 
 
 # Authentication response
@@ -88,6 +94,19 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     token: str
     new_password: str = Field(min_length=8, max_length=128)
+
+
+class InformationSubmissionRequest(BaseModel):
+    information: str = Field(min_length=3, max_length=2000)
+    registration_reference: str | None = Field(default=None, max_length=40)
+
+    @field_validator("information")
+    @classmethod
+    def normalize_information(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("Please provide at least 3 non-whitespace characters.")
+        return normalized
 
 
 class AccountDeleteRequest(BaseModel):

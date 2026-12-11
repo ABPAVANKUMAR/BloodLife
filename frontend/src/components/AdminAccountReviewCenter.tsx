@@ -5,7 +5,9 @@ import {
   getAccountAuditHistory,
   getAccountReviewQueue,
   getAccountReviewSummary,
+  requestAccountInformation,
   reviewAccount,
+  reviewAccountEmail,
   type AccountAuditEntry,
   type AccountReviewAction,
   type AccountReviewItem,
@@ -72,6 +74,59 @@ export default function AdminAccountReviewCenter() {
           ? (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
           : undefined
       setMessage(typeof detail === 'string' ? detail : 'The account review action failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reviewEmail = async (
+    account: AccountReviewItem,
+    action: 'review_pending' | 'reviewed' | 'verified_manually' | 'rejected',
+  ) => {
+    const evidenceNote = window.prompt(
+      action === 'verified_manually'
+        ? 'Record how mailbox ownership was independently confirmed.'
+        : 'Record the email review evidence or reason.',
+    )
+    if (evidenceNote === null) return
+
+    const method = action === 'reviewed' || action === 'verified_manually'
+      ? window.prompt('Review method (for example, in-person confirmation):') || undefined
+      : undefined
+
+    setBusy(true)
+    setMessage('')
+    try {
+      await reviewAccountEmail(account.id, action, evidenceNote, evidenceNote, method)
+      setMessage(`Email review recorded for ${account.full_name}. No email was sent.`)
+      await refresh()
+    } catch (error) {
+      const detail =
+        typeof error === 'object' && error !== null && 'response' in error
+          ? (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined
+      setMessage(typeof detail === 'string' ? detail : 'The email review action failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const requestInformation = async (account: AccountReviewItem) => {
+    const message = window.prompt(`What additional information is needed from ${account.full_name}?`)
+    if (!message?.trim()) return
+
+    setBusy(true)
+    setMessage('')
+    try {
+      await requestAccountInformation(account.id, message.trim())
+      setMessage(`Information request recorded for ${account.full_name}. No email was sent.`)
+      await refresh()
+    } catch (error) {
+      const detail =
+        typeof error === 'object' && error !== null && 'response' in error
+          ? (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined
+      setMessage(typeof detail === 'string' ? detail : 'The information request failed.')
     } finally {
       setBusy(false)
     }
@@ -195,7 +250,11 @@ export default function AdminAccountReviewCenter() {
                   <p className="capitalize text-slate-500">{account.role} · #{account.id}</p>
                   {!account.is_active && <p className="font-bold text-red-600">Inactive / suspended</p>}
                 </td>
-                <td className="px-3 py-3 text-slate-700">{account.email}</td>
+                <td className="px-3 py-3 text-slate-700">
+                  <p>{account.email}</p>
+                  <p className="mt-1 text-slate-500">Email: {account.email_verification_status || 'NOT_REVIEWED'}</p>
+                  {account.email_review_method && <p className="text-slate-500">Method: {account.email_review_method}</p>}
+                </td>
                 <td className="px-3 py-3">
                   <p className={account.account_approval_status === 'APPROVED' ? 'text-emerald-700' : 'text-amber-700'}>
                     {account.account_approval_status || account.review_status}
@@ -220,6 +279,18 @@ export default function AdminAccountReviewCenter() {
                   <div className="flex max-w-64 flex-wrap gap-1.5">
                     <button disabled={busy} onClick={() => void decide(account, 'approve')} className="rounded-md border border-emerald-200 px-2 py-1 text-emerald-700 disabled:opacity-50">
                       <CheckCircle2 size={12} className="mr-1 inline" />Approve
+                    </button>
+                    <button disabled={busy} onClick={() => void reviewEmail(account, 'reviewed')} className="rounded-md border border-blue-200 px-2 py-1 text-blue-700 disabled:opacity-50">
+                      Review email
+                    </button>
+                    <button disabled={busy} onClick={() => void reviewEmail(account, 'verified_manually')} className="rounded-md border border-emerald-200 px-2 py-1 text-emerald-700 disabled:opacity-50">
+                      Confirm email
+                    </button>
+                    <button disabled={busy} onClick={() => void reviewEmail(account, 'rejected')} className="rounded-md border border-red-200 px-2 py-1 text-red-700 disabled:opacity-50">
+                      Reject email
+                    </button>
+                    <button disabled={busy} onClick={() => void requestInformation(account)} className="rounded-md border border-amber-200 px-2 py-1 text-amber-800 disabled:opacity-50">
+                      Request details
                     </button>
                     <button disabled={busy} onClick={() => void decide(account, 'reject')} className="rounded-md border border-red-200 px-2 py-1 text-red-700 disabled:opacity-50">
                       Reject

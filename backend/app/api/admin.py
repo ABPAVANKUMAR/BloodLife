@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import json
+import secrets
 from typing import List, Optional, Literal
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, Field, field_validator
@@ -13,8 +14,9 @@ from app.models.donation_participation import DonationParticipation
 from app.models.donation_record import DonationRecord
 from app.models.certificate import Certificate
 from app.models.account_audit_log import AccountAuditLog
+from app.models.notification import Notification
 from app.core.dependencies import get_current_user
-from app.services.account_risk_service import update_user_risk
+from app.services.account_risk_service import update_user_risk, verification_token_hash
 from app.scripts.backup_db import perform_database_backup
 from app.schemas.donation_lifecycle import (
     AdminDonationQueueItem,
@@ -50,6 +52,21 @@ class AccountReviewDecisionInput(BaseModel):
         if len(normalized) < 3:
             raise ValueError("A meaningful reason is required.")
         return normalized
+
+
+class EmailReviewDecisionInput(BaseModel):
+    action: Literal["review_pending", "reviewed", "verified_manually", "rejected"]
+    method: str | None = Field(default=None, max_length=100)
+    evidence_note: str = Field(default="", max_length=1000)
+    reason: str = Field(default="", max_length=500)
+
+
+class AccountInformationRequestInput(BaseModel):
+    message: str = Field(min_length=3, max_length=1000)
+
+
+class RecoveryInitiateInput(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
 
 
 router = APIRouter(
@@ -169,6 +186,13 @@ def get_account_review_queue(
             "is_verified": user.is_verified,
             "email_verification_status": user.email_verification_status,
             "email_verified_at": user.email_verified_at,
+            "email_review_method": getattr(user, "email_review_method", None),
+            "email_reviewed_at": getattr(user, "email_reviewed_at", None),
+            "email_reviewed_by": getattr(user, "email_reviewed_by", None),
+            "email_review_note": getattr(user, "email_review_note", None),
+            "registration_reference": getattr(user, "registration_reference", None),
+            "profile_completion_status": getattr(user, "profile_completion_status", "INCOMPLETE"),
+            "account_information_request": getattr(user, "account_information_request", None),
             "risk_score": user.risk_score,
             "risk_level": user.risk_level,
             "risk_signals": json.loads(user.risk_signals or "[]"),
@@ -215,12 +239,12 @@ def review_account(
     if action == "approve":
         user.review_status = "APPROVED"
         user.account_approval_status = "APPROVED"
-        user.email_admin_approved = True
         user.is_active = True
-        user.is_verified = False
-        user.email_verification_status = "ADMIN_APPROVED"
+        user.is_verified = user.email_verification_status in ("EMAIL_VERIFIED", "EMAIL_VERIFIED_MANUALLY")
+        user.email_admin_approved = user.email_verification_status in ("EMAIL_REVIEWED", "EMAIL_VERIFIED", "EMAIL_VERIFIED_MANUALLY")
         user.account_reviewed_at = now
         user.flagged_reason = None
+        user.profile_completion_status = "COMPLETE"
         update_user_risk(user)
     elif action == "reject":
         user.review_status = "REJECTED"
@@ -257,11 +281,11 @@ def review_account(
         user.account_reviewed_at = now
         user.flagged_reason = data.reason.strip()
         update_user_risk(user)
-    else:
+    elif action == "restore":
         user.is_active = True
         user.review_status = "APPROVED"
         user.account_approval_status = "APPROVED"
-        user.email_admin_approved = True
+        user.email_admin_approved = user.email_verification_status in ("EMAIL_REVIEWED", "EMAIL_VERIFIED", "EMAIL_VERIFIED_MANUALLY")
         user.account_reviewed_at = now
         user.flagged_reason = None
         update_user_risk(user)
@@ -285,6 +309,126 @@ def review_account(
         "risk_level": user.risk_level,
         "review_status": user.review_status,
         "notification_delivery": None,
+    }
+
+
+@router.post("/accounts/{user_id}/email-review")
+def review_account_email(
+    user_id: int,
+    data: EmailReviewDecisionInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_admin(current_user)
+    user = db.query(User).filter(
+        User.id == user_id,
+        User.role.in_(["donor", "requester"]),
+    ).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+
+    now = datetime.now(timezone.utc)
+    status_map = {
+        "review_pending": "EMAIL_REVIEW_PENDING",
+        "reviewed": "EMAIL_REVIEWED",
+        "verified_manually": "EMAIL_VERIFIED_MANUALLY",
+        "rejected": "EMAIL_REVIEW_REJECTED",
+    }
+    user.email_verification_status = status_map[data.action]
+    user.email_review_method = data.method.strip() if data.method and data.method.strip() else None
+    user.email_reviewed_at = now if data.action != "review_pending" else None
+    user.email_reviewed_by = current_user.id if data.action != "review_pending" else None
+    user.email_review_note = data.evidence_note.strip() or data.reason.strip() or None
+    user.email_admin_approved = data.action in ("reviewed", "verified_manually")
+    user.is_verified = data.action == "verified_manually"
+    if data.action == "verified_manually":
+        user.email_verified_at = now
+    elif data.action == "rejected":
+        user.email_verified_at = None
+
+    db.add(AccountAuditLog(
+        actor_user_id=current_user.id,
+        target_user_id=user.id,
+        action=f"EMAIL_{data.action.upper()}",
+        reason=(data.reason or data.evidence_note or "Email review recorded.").strip(),
+        created_at=now,
+    ))
+    db.commit()
+    return {
+        "success": True,
+        "email_verification_status": user.email_verification_status,
+        "email_verified_at": user.email_verified_at,
+        "email_review_method": user.email_review_method,
+        "email_reviewed_at": user.email_reviewed_at,
+        "email_reviewed_by": user.email_reviewed_by,
+        "email_review_note": user.email_review_note,
+    }
+
+
+@router.post("/accounts/{user_id}/request-information")
+def request_account_information(
+    user_id: int,
+    data: AccountInformationRequestInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_admin(current_user)
+    user = db.query(User).filter(User.id == user_id, User.role.in_(["donor", "requester"])).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+    now = datetime.now(timezone.utc)
+    user.account_approval_status = "PENDING"
+    user.review_status = "NEEDS_INFORMATION"
+    user.profile_completion_status = "NEEDS_INFORMATION"
+    user.account_information_request = data.message.strip()
+    user.account_information_submitted_at = None
+    db.add(AccountAuditLog(
+        actor_user_id=current_user.id,
+        target_user_id=user.id,
+        action="REQUEST_INFORMATION",
+        reason=data.message.strip(),
+        created_at=now,
+    ))
+    db.add(Notification(
+        recipient_user_id=user.id,
+        request_id=None,
+        notification_type="account_information_request",
+        title="Additional information requested",
+        message=data.message.strip(),
+        is_read=False,
+    ))
+    db.commit()
+    return {"success": True, "information_request": user.account_information_request}
+
+
+@router.post("/accounts/{user_id}/initiate-recovery")
+def initiate_account_recovery(
+    user_id: int,
+    data: RecoveryInitiateInput,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_admin(current_user)
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+    now = datetime.now(timezone.utc)
+    raw_token = secrets.token_urlsafe(32)
+    user.reset_token = verification_token_hash(raw_token)
+    user.reset_token_expires_at = now + timedelta(minutes=30)
+    db.add(AccountAuditLog(
+        actor_user_id=current_user.id,
+        target_user_id=user.id,
+        action="INITIATE_PASSWORD_RECOVERY",
+        reason=data.reason.strip(),
+        created_at=now,
+    ))
+    db.commit()
+    return {
+        "success": True,
+        "reset_token": raw_token,
+        "expires_at": user.reset_token_expires_at,
+        "message": "Short-lived recovery token created. Deliver it only through an independently verified contact method.",
     }
 
 
