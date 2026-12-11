@@ -58,6 +58,7 @@ raw_extra_origins = [u.strip().rstrip("/") for u in (settings.ALLOWED_ORIGINS or
 allowed_origins = list(dict.fromkeys([
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    "https://blood-life-46dn.vercel.app",
     *raw_frontend_urls,
     *raw_extra_origins,
 ]))
@@ -65,6 +66,7 @@ allowed_origins = list(dict.fromkeys([
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
+    allow_origin_regex=r"^https://blood-life-46dn(?:-[a-z0-9-]+)?\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
