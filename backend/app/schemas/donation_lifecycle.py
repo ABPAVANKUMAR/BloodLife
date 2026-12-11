@@ -250,7 +250,6 @@ class CertificateResponse(BaseModel):
 
 class PublicCertificateVerifyResponse(BaseModel):
     certificate_number: str
-    verification_code: str
     donor_name: str
     donation_date: date
     hospital_name: str
@@ -263,7 +262,6 @@ class PublicCertificateVerifyResponse(BaseModel):
     issuer: str = "BloodLife Voluntary Donor Recognition System"
     is_valid: bool = True
     revoked_at: Optional[datetime] = None
-    revocation_reason: Optional[str] = None
     disclaimer: str = (
         "This e-certificate recognizes voluntary blood donor contribution through the BloodLife network. "
         "It is not an official hospital blood bank medical release form."

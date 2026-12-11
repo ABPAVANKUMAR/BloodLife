@@ -28,6 +28,10 @@ RequestStatus = Literal[
 class BloodRequestCreate(BaseModel):
     blood_group: BloodGroup
 
+    component_type: Literal["RED_BLOOD_CELLS", "PLASMA", "PLATELETS", "WHOLE_BLOOD"] = "RED_BLOOD_CELLS"
+
+    request_classification: Literal["EMERGENCY", "SCHEDULED"] = "EMERGENCY"
+
     units_required: int = Field(
         default=1,
         ge=1,
@@ -80,6 +84,14 @@ class BloodRequestCreate(BaseModel):
         max_length=500
     )
 
+    @model_validator(mode="after")
+    def validate_request_schedule(self):
+        if self.request_classification == "SCHEDULED" and self.required_date is None:
+            raise ValueError("A required date is required for scheduled blood requests.")
+        if self.required_date is not None and self.required_date < date.today():
+            raise ValueError("Required date cannot be in the past.")
+        return self
+
 
 # --------------------------------------------------
 # UPDATE REQUEST STATUS
@@ -106,6 +118,9 @@ class BloodRequestResponse(BaseModel):
     id: int
     requester_id: int
     blood_group: BloodGroup
+    component_type: str = "RED_BLOOD_CELLS"
+    request_classification: str = "EMERGENCY"
+    expires_at: datetime | None = None
     units_required: int
     units_fulfilled: int = 0
     hospital_name: str

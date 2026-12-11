@@ -66,6 +66,12 @@ class BloodRequest(Base):
 
     units_fulfilled = Column(Integer, nullable=False, default=0)
 
+    component_type = Column(String(30), nullable=False, default="RED_BLOOD_CELLS")
+
+    request_classification = Column(String(20), nullable=False, default="EMERGENCY")
+
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+
     hospital_name = Column(String(200), nullable=False)
 
     patient_name = Column(String(120), nullable=True)

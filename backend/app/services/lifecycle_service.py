@@ -86,6 +86,17 @@ def record_audit_log(
     return log
 
 
+def notification_preference_enabled(db: Session, recipient_user_id: int, notification_type: str) -> bool:
+    recipient = db.query(User).filter(User.id == recipient_user_id).first()
+    if recipient is None:
+        return True
+    if notification_type in ("account_application", "recovery_request", "account_information_request"):
+        return recipient.notification_account_updates
+    if notification_type in ("blood_request_match", "donor_match_found"):
+        return recipient.notification_match_updates
+    return recipient.notification_request_updates
+
+
 def upsert_notification(
     db: Session,
     recipient_user_id: int,
@@ -99,6 +110,15 @@ def upsert_notification(
     (request_id, recipient_user_id, notification_type) so multiple donors
     acting on the same request never trigger an IntegrityError.
     """
+    if not notification_preference_enabled(db, recipient_user_id, notification_type):
+        return Notification(
+            recipient_user_id=recipient_user_id,
+            request_id=request_id,
+            notification_type=notification_type,
+            title=title,
+            message=message,
+            is_read=True,
+        )
     now_utc = datetime.now(timezone.utc)
     for obj in db.new:
         if (
@@ -264,6 +284,8 @@ def create_participations_for_request(
             ).first()
 
             if not existing_notif:
+                if not notification_preference_enabled(db, donor.user_id, "blood_request_match"):
+                    continue
                 notif = Notification(
                     recipient_user_id=donor.user_id,
                     request_id=blood_request.id,

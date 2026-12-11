@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import (
     APIRouter,
     Depends,
@@ -131,6 +131,24 @@ def create_blood_request(
             detail="Latitude and longitude must both be provided or both be omitted"
         )
 
+    duplicate = (
+        db.query(BloodRequest)
+        .filter(
+            BloodRequest.requester_id == current_user.id,
+            BloodRequest.status.in_(["open", "matched"]),
+            BloodRequest.blood_group == request_data.blood_group,
+            BloodRequest.component_type == request_data.component_type,
+            BloodRequest.hospital_name.ilike(request_data.hospital_name.strip()),
+            BloodRequest.city.ilike(request_data.city.strip()),
+        )
+        .first()
+    )
+    if duplicate:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A similar active blood request already exists (request #{duplicate.id}).",
+        )
+
     req_payload = request_data.model_dump()
     if req_payload.get("latitude") is None and req_payload.get("longitude") is None:
         coords = geocode_location(req_payload.get("city"), req_payload.get("locality"))
@@ -138,8 +156,10 @@ def create_blood_request(
             req_payload["latitude"] = coords[0]
             req_payload["longitude"] = coords[1]
 
+    expires_at = datetime.now(timezone.utc) + (timedelta(days=7) if req_payload.get("request_classification") == "SCHEDULED" else timedelta(hours=72))
     new_request = BloodRequest(
         requester_id=current_user.id,
+        expires_at=expires_at,
         **req_payload
     )
 
@@ -149,11 +169,8 @@ def create_blood_request(
         db.refresh(new_request)
 
         # Record donor matches, participations, and notifications consistently
-        process_request_matches(
-            db=db,
-            blood_request=new_request,
-            radius_km=25
-        )
+        if new_request.component_type == "RED_BLOOD_CELLS":
+            process_request_matches(db=db, blood_request=new_request, radius_km=25)
 
         db.commit()
         db.refresh(new_request)

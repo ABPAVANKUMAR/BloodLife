@@ -120,6 +120,8 @@ function DashboardPage() {
 
   const [requestForm, setRequestForm] = useState<BloodRequestInput>({
     blood_group: 'O+',
+    component_type: 'RED_BLOOD_CELLS',
+    request_classification: 'EMERGENCY',
     units_required: 1,
     hospital_name: '',
     patient_name: '',
@@ -452,6 +454,8 @@ function DashboardPage() {
 
       setRequestForm({
         blood_group: 'O+',
+        component_type: 'RED_BLOOD_CELLS',
+        request_classification: 'EMERGENCY',
         units_required: 1,
         hospital_name: '',
         patient_name: '',
@@ -707,7 +711,7 @@ function DashboardPage() {
                     }`}
                   >
                     <CheckCircle2 size={13} />
-                    {user.is_verified ? 'Verified Email' : 'Unverified Email'}
+                    {user.is_verified ? 'Email Manually Verified' : 'Email Not Independently Verified'}
                   </span>
                 </div>
               </div>
@@ -1412,6 +1416,38 @@ function DashboardPage() {
                           {group}
                         </option>
                       ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Blood Component *
+                    </label>
+                    <select
+                      required
+                      value={requestForm.component_type}
+                      onChange={(e) => setRequestForm({ ...requestForm, component_type: e.target.value as BloodRequestInput['component_type'] })}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
+                    >
+                      <option value="RED_BLOOD_CELLS">Red blood cells (compatibility matching enabled)</option>
+                      <option value="PLASMA">Plasma</option>
+                      <option value="PLATELETS">Platelets</option>
+                      <option value="WHOLE_BLOOD">Whole blood</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Request Classification *
+                    </label>
+                    <select
+                      required
+                      value={requestForm.request_classification}
+                      onChange={(e) => setRequestForm({ ...requestForm, request_classification: e.target.value as BloodRequestInput['request_classification'] })}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-red-500"
+                    >
+                      <option value="EMERGENCY">Emergency / immediate need</option>
+                      <option value="SCHEDULED">Scheduled / planned need</option>
                     </select>
                   </div>
 

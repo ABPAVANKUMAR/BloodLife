@@ -16,6 +16,7 @@ import {
   Ban,
 } from 'lucide-react'
 import { updateBloodRequestStatus, type BloodRequest } from '../services/dashboard'
+import { createAbuseReport } from '../services/reports'
 import {
   getRequestParticipations,
   requesterConfirmDonation,
@@ -147,6 +148,28 @@ export default function RequesterTracking({
     }
   }
 
+  const handleReportRequest = async (requestId: number) => {
+    const description = window.prompt('Describe the safety or fraud concern (at least 10 characters):')
+    if (!description?.trim()) return
+    setActionLoading(true)
+    setFeedback('')
+    try {
+      await createAbuseReport({
+        category: 'request',
+        description: description.trim(),
+        request_id: requestId,
+      })
+      setFeedback('Your report was submitted for administrator review.')
+    } catch (err: unknown) {
+      const message = typeof err === 'object' && err !== null && 'response' in err
+        ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
+        : undefined
+      setFeedback(typeof message === 'string' ? message : 'Unable to submit the report.')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
   const pendingVerificationParts = participations.filter(
     (p) =>
       p.status === 'DONATION_REPORTED' ||
@@ -253,7 +276,27 @@ export default function RequesterTracking({
                     >
                       Status: {activeRequest.status}
                     </span>
+                    {activeRequest.status === 'open' && participations.length === 0 && (
+                      <p className="w-full rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                        No compatible red-blood-cell donor match is currently available. BloodLife does not guarantee fulfillment. Contact the hospital/blood bank directly and refresh later.
+                      </p>
+                    )}
+                    {activeRequest.component_type && activeRequest.component_type !== 'RED_BLOOD_CELLS' && (
+                      <p className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                        Plasma, platelet, and whole-blood matching are not yet supported by the current RBC compatibility engine. Coordinate directly with the hospital/blood bank.
+                      </p>
+                    )}
                     {(activeRequest.status === 'open' || activeRequest.status === 'matched') && (
+                      <>
+                      <button
+                        type="button"
+                        disabled={actionLoading}
+                        onClick={() => void handleReportRequest(activeRequest.id)}
+                        className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-white px-3 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-50"
+                      >
+                        <AlertTriangle size={12} />
+                        Report Request
+                      </button>
                       <button
                         type="button"
                         disabled={actionLoading}
@@ -263,6 +306,7 @@ export default function RequesterTracking({
                         <Ban size={12} />
                         Cancel Request
                       </button>
+                      </>
                     )}
                   </div>
                 </div>

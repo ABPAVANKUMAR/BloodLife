@@ -118,6 +118,9 @@ export interface BloodRequest {
   id: number
   requester_id: number
   blood_group: BloodGroup
+  component_type?: 'RED_BLOOD_CELLS' | 'PLASMA' | 'PLATELETS' | 'WHOLE_BLOOD'
+  request_classification?: 'EMERGENCY' | 'SCHEDULED'
+  expires_at?: string | null
   units_required: number
   units_fulfilled?: number
   hospital_name: string
@@ -138,6 +141,8 @@ export interface BloodRequest {
 
 export interface BloodRequestInput {
   blood_group: BloodGroup
+  component_type: 'RED_BLOOD_CELLS' | 'PLASMA' | 'PLATELETS' | 'WHOLE_BLOOD'
+  request_classification: 'EMERGENCY' | 'SCHEDULED'
   units_required: number
   hospital_name: string
   patient_name?: string | null

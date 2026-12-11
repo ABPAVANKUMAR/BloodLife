@@ -70,6 +70,9 @@ class UserResponse(BaseModel):
     created_at: datetime | None = None
     profile_completion_status: str = "INCOMPLETE"
     account_information_request: str | None = None
+    notification_account_updates: bool = True
+    notification_request_updates: bool = True
+    notification_match_updates: bool = True
 
     model_config = ConfigDict(from_attributes=True)
 

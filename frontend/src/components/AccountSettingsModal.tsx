@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   X,
   UserRound,
   Trash2,
 } from 'lucide-react'
+import api from '../services/api'
 import {
   type User,
   deleteMyAccount,
@@ -25,6 +26,32 @@ export default function AccountSettingsModal({
   const [confirmPhrase, setConfirmPhrase] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
+  const [preferences, setPreferences] = useState({
+    notification_account_updates: true,
+    notification_request_updates: true,
+    notification_match_updates: true,
+  })
+  const [preferenceMessage, setPreferenceMessage] = useState('')
+
+  useEffect(() => {
+    if (!isOpen) return
+    void api.get('/api/notifications/preferences').then((response) => {
+      setPreferences(response.data)
+    }).catch(() => {
+      setPreferenceMessage('Notification preferences could not be loaded.')
+    })
+  }, [isOpen])
+
+  const savePreferences = async () => {
+    setPreferenceMessage('')
+    try {
+      const response = await api.patch('/api/notifications/preferences', preferences)
+      setPreferences(response.data)
+      setPreferenceMessage('Notification preferences saved.')
+    } catch {
+      setPreferenceMessage('Notification preferences could not be saved.')
+    }
+  }
 
   if (!isOpen) return null
 
@@ -107,6 +134,29 @@ export default function AccountSettingsModal({
             </span>
           </div>
 
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 p-5 space-y-3 text-xs">
+          <h3 className="text-sm font-bold text-slate-900">Notification Preferences</h3>
+          {([
+            ['notification_account_updates', 'Account approval and review updates'],
+            ['notification_request_updates', 'Request status changes'],
+            ['notification_match_updates', 'Compatible blood request alerts'],
+          ] as const).map(([field, label]) => (
+            <label key={field} className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 px-3 py-2">
+              <span className="text-slate-700">{label}</span>
+              <input
+                type="checkbox"
+                checked={preferences[field]}
+                onChange={(event) => setPreferences((current) => ({ ...current, [field]: event.target.checked }))}
+                className="h-4 w-4 accent-red-600"
+              />
+            </label>
+          ))}
+          {preferenceMessage && <p role="status" className="text-slate-600">{preferenceMessage}</p>}
+          <button type="button" onClick={() => void savePreferences()} className="rounded-xl border border-slate-300 px-4 py-2 font-bold text-slate-700 hover:bg-slate-50">
+            Save Notification Preferences
+          </button>
         </div>
 
         {/* DANGER ZONE - ACCOUNT DELETION */}

@@ -101,6 +101,10 @@ class User(Base):
 
     reset_token_expires_at = Column(DateTime(timezone=True), nullable=True)
 
+    notification_account_updates = Column(Boolean, nullable=False, default=True)
+    notification_request_updates = Column(Boolean, nullable=False, default=True)
+    notification_match_updates = Column(Boolean, nullable=False, default=True)
+
     created_at = Column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

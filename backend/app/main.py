@@ -17,6 +17,7 @@ from app.api.wbc import router as wbc_router
 from app.api.lifecycle import router as lifecycle_router
 from app.api.analytics import router as analytics_router
 from app.api.admin import router as admin_router
+from app.api.reports import router as reports_router
 
 from app.core.rate_limiter import RateLimiterMiddleware
 from app.core.logging_middleware import StructuredLoggingMiddleware
@@ -82,6 +83,7 @@ app.include_router(wbc_router)
 app.include_router(lifecycle_router)
 app.include_router(analytics_router)
 app.include_router(admin_router)
+app.include_router(reports_router)
 
 
 def migrate_database_schema():
@@ -104,6 +106,14 @@ def migrate_database_schema():
                         conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS required_date DATE"))
                     if "contact_phone" not in br_cols:
                         conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS contact_phone VARCHAR(30)"))
+                    if "component_type" not in br_cols:
+                        conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS component_type VARCHAR(30) NOT NULL DEFAULT 'RED_BLOOD_CELLS'"))
+                    if "request_classification" not in br_cols:
+                        conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS request_classification VARCHAR(20) NOT NULL DEFAULT 'EMERGENCY'"))
+                    if "expires_at" not in br_cols:
+                        conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ"))
+                    if "cancellation_reason" not in br_cols:
+                        conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS cancellation_reason VARCHAR(500)"))
                     if "cancellation_reason" not in br_cols:
                         conn.execute(text("ALTER TABLE blood_requests ADD COLUMN IF NOT EXISTS cancellation_reason VARCHAR(500)"))
                 if insp.has_table("users"):
@@ -154,6 +164,9 @@ def migrate_database_schema():
                         ("account_reviewed_at", "TIMESTAMPTZ"),
                         ("reset_token", "VARCHAR(255)"),
                         ("reset_token_expires_at", "TIMESTAMPTZ"),
+                        ("notification_account_updates", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                        ("notification_request_updates", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                        ("notification_match_updates", "BOOLEAN NOT NULL DEFAULT TRUE"),
                     ]:
                         if col_def[0] not in u_cols:
                             conn.execute(text(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {col_def[0]} {col_def[1]}"))
@@ -264,6 +277,12 @@ def migrate_database_schema():
                 conn.execute(text("ALTER TABLE blood_requests ADD COLUMN contact_phone VARCHAR(30)"))
             if "cancellation_reason" not in cols:
                 conn.execute(text("ALTER TABLE blood_requests ADD COLUMN cancellation_reason VARCHAR(500)"))
+            if "component_type" not in cols:
+                conn.execute(text("ALTER TABLE blood_requests ADD COLUMN component_type VARCHAR(30) NOT NULL DEFAULT 'RED_BLOOD_CELLS'"))
+            if "request_classification" not in cols:
+                conn.execute(text("ALTER TABLE blood_requests ADD COLUMN request_classification VARCHAR(20) NOT NULL DEFAULT 'EMERGENCY'"))
+            if "expires_at" not in cols:
+                conn.execute(text("ALTER TABLE blood_requests ADD COLUMN expires_at DATETIME"))
             # Users table: is_verified, verification_token, reset_token, reset_token_expires_at
             res_user = conn.execute(text("PRAGMA table_info(users)")).fetchall()
             user_cols = [r[1] for r in res_user]
@@ -309,6 +328,9 @@ def migrate_database_schema():
                 ("confirmed_policy_violations", "INTEGER NOT NULL DEFAULT 0"),
                 ("fraudulent_request_count", "INTEGER NOT NULL DEFAULT 0"),
                 ("account_reviewed_at", "DATETIME"),
+                ("notification_account_updates", "BOOLEAN NOT NULL DEFAULT 1"),
+                ("notification_request_updates", "BOOLEAN NOT NULL DEFAULT 1"),
+                ("notification_match_updates", "BOOLEAN NOT NULL DEFAULT 1"),
             ]
             for col_name, col_type in user_migrations:
                 if col_name not in user_cols:

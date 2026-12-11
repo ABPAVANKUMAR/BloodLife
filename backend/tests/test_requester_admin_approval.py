@@ -390,7 +390,7 @@ def test_complete_two_stage_approval_and_verification():
         pub_rev_data = pub_revoked.json()
         assert pub_rev_data["is_valid"] is False
         assert pub_rev_data["status"] == "REVOKED"
-        assert pub_rev_data["revocation_reason"] == "Suspected fraudulent laboratory slip"
+        assert "revocation_reason" not in pub_rev_data
 
         # -----------------------------------------------------------------
         # REQUIREMENT 16: CHRONOLOGICAL AUDIT TRAIL INTEGRITY

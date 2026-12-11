@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { AlertTriangle, CheckCircle2, Clock, RefreshCw, ShieldAlert } from 'lucide-react'
+import { getAdminReports, resolveAdminReport, type AbuseReport } from '../services/reports'
 import {
   getAccountAuditHistory,
   getAccountReviewQueue,
@@ -29,6 +30,7 @@ export default function AdminAccountReviewCenter() {
   const [accounts, setAccounts] = useState<AccountReviewItem[]>([])
   const [summary, setSummary] = useState<AccountReviewSummary | null>(null)
   const [audits, setAudits] = useState<Record<number, AccountAuditEntry[]>>({})
+  const [reports, setReports] = useState<AbuseReport[]>([])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
@@ -36,12 +38,14 @@ export default function AdminAccountReviewCenter() {
     setBusy(true)
     setMessage('')
     try {
-      const [nextSummary, nextAccounts] = await Promise.all([
+      const [nextSummary, nextAccounts, nextReports] = await Promise.all([
         getAccountReviewSummary(),
         getAccountReviewQueue(),
+        getAdminReports(),
       ])
       setSummary(nextSummary)
       setAccounts(nextAccounts)
+      setReports(nextReports)
     } catch (error) {
       console.error('Unable to load account review center:', error)
       setMessage('Unable to load account review data. Please retry.')
@@ -132,6 +136,22 @@ export default function AdminAccountReviewCenter() {
     }
   }
 
+  const resolveReport = async (report: AbuseReport, action: 'resolve' | 'dismiss') => {
+    const resolution = window.prompt(`Required ${action} resolution reason:`)
+    if (!resolution?.trim()) return
+    setBusy(true)
+    setMessage('')
+    try {
+      await resolveAdminReport(report.id, action, resolution.trim())
+      setMessage(`Report #${report.id} marked ${action === 'resolve' ? 'resolved' : 'dismissed'} with an audit entry.`)
+      await refresh()
+    } catch {
+      setMessage('The report action could not be completed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const toggleAudit = async (userId: number) => {
     if (audits[userId]) {
       setAudits((current) => {
@@ -216,6 +236,28 @@ export default function AdminAccountReviewCenter() {
               <p className="mt-1 text-xl font-extrabold text-slate-900">{count}</p>
             </div>
           ))}
+        </div>
+      )}
+
+      {reports.length > 0 && (
+        <div className="rounded-xl border border-red-200 p-3">
+          <p className="text-xs font-bold text-red-800">Trust and Safety Reports</p>
+          <div className="mt-2 space-y-2">
+            {reports.map((report) => (
+              <div key={report.id} className="flex flex-col gap-2 rounded-lg bg-slate-50 p-3 text-xs sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <p className="font-bold text-slate-800">#{report.id} · {report.category} · {report.status}</p>
+                  <p className="mt-1 text-slate-600">{report.description}</p>
+                </div>
+                {(report.status === 'OPEN' || report.status === 'UNDER_REVIEW') && (
+                  <div className="flex gap-2">
+                    <button type="button" disabled={busy} onClick={() => void resolveReport(report, 'resolve')} className="rounded-md border border-emerald-200 px-2 py-1 text-emerald-700">Resolve</button>
+                    <button type="button" disabled={busy} onClick={() => void resolveReport(report, 'dismiss')} className="rounded-md border border-slate-300 px-2 py-1 text-slate-700">Dismiss</button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
