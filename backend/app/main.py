@@ -525,8 +525,7 @@ def migrate_database_schema():
     except Exception as exc:
         logger.warning(f"Schema migration skipped or failed: {exc}")
 
-# Apply schema migrations automatically
-migrate_database_schema()
+# Schema migrations are applied by startup_event after create_tables().
 
 
 def heal_existing_donor_coordinates():

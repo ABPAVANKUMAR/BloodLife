@@ -185,11 +185,6 @@ export default function PublicCertificatePage() {
                   <p className="leading-relaxed">
                     This certificate is no longer valid. It was officially revoked by BloodLife administration.
                   </p>
-                  {certificate.revocation_reason && (
-                    <p className="font-semibold text-red-800 pt-1">
-                      Reason for revocation: &quot;{certificate.revocation_reason}&quot;
-                    </p>
-                  )}
                   {certificate.revoked_at && (
                     <p className="text-[11px] text-red-600">
                       Revocation recorded: {new Date(certificate.revoked_at).toLocaleString()}
@@ -213,7 +208,6 @@ export default function PublicCertificatePage() {
                       Cert #{certificate.certificate_number}
                     </span>
                     <span>•</span>
-                    <span>Code: {certificate.verification_code}</span>
                   </div>
                 </div>
 

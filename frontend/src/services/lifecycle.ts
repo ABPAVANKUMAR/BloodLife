@@ -243,7 +243,6 @@ export interface DonationRecord {
 
 export interface PublicCertificateVerify {
   certificate_number: string
-  verification_code: string
   donor_name: string
   donation_date: string
   hospital_name: string
@@ -256,7 +255,6 @@ export interface PublicCertificateVerify {
   issuer: string
   is_valid: boolean
   revoked_at?: string | null
-  revocation_reason?: string | null
   disclaimer: string
 }
 
